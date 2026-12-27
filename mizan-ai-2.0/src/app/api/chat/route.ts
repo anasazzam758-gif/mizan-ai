@@ -3,11 +3,11 @@ import { randomUUID } from "crypto";
 import { z } from "zod";
 import { db } from "@/db";
 import { conversations, messages, userProfiles, meals, guestSessions } from "@/db/schema";
-import { eq, and, asc, sql } from "drizzle-orm";
+import { eq, and, desc, sql } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getOrCreateGuestSession, MAX_GUEST_MESSAGES } from "@/lib/auth/guest";
 import { runNutritionOrchestrator } from "@/lib/ai/orchestrator";
-import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
+import { checkRateLimitDistributed, getClientIp } from "@/lib/security/rate-limit";
 import { verifySameOrigin } from "@/lib/security/csrf";
 import { logEvent } from "@/lib/security/logger";
 
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   const user = await getCurrentUser();
   const ip = getClientIp(req);
   const rlKey = user ? `chat:u:${user.id}` : `chat:ip:${ip}`;
-  const rl = checkRateLimit(rlKey, user ? 30 : 12, 60 * 1000);
+  const rl = await checkRateLimitDistributed(rlKey, user ? 30 : 12, 60 * 1000);
 
   if (!rl.allowed) {
     return NextResponse.json(
@@ -49,11 +49,23 @@ export async function POST(req: Request) {
     let guestRemaining: number | null = null;
     let guestSessionId: string | null = null;
 
-    // Guest Mode Server-Side Enforcement
+    // Guest Mode Atomic Server-Side Enforcement (Prevents TOCTOU race condition)
     if (!user) {
       const guest = await getOrCreateGuestSession();
       guestSessionId = guest.id;
-      if (guest.messageCount >= MAX_GUEST_MESSAGES) {
+
+      const [updatedGuest] = await db
+        .update(guestSessions)
+        .set({ messageCount: sql`${guestSessions.messageCount} + 1` })
+        .where(
+          and(
+            eq(guestSessions.id, guest.id),
+            sql`${guestSessions.messageCount} < ${MAX_GUEST_MESSAGES}`
+          )
+        )
+        .returning();
+
+      if (!updatedGuest) {
         return NextResponse.json(
           {
             requiresAuth: true,
@@ -67,13 +79,7 @@ export async function POST(req: Request) {
         );
       }
 
-      // Increment guest message count server-side
-      const newCount = guest.messageCount + 1;
-      await db
-        .update(guestSessions)
-        .set({ messageCount: newCount })
-        .where(eq(guestSessions.id, guest.id));
-      guestRemaining = Math.max(0, MAX_GUEST_MESSAGES - newCount);
+      guestRemaining = Math.max(0, MAX_GUEST_MESSAGES - updatedGuest.messageCount);
     }
 
     // Resolve or create conversation with strict ownership verification
@@ -107,13 +113,14 @@ export async function POST(req: Request) {
       conversationId = createdConv.id;
     }
 
-    // Load bounded conversation history (last 10 messages)
-    const prevMessages = await db
+    // Load LATEST 12 messages (ordered chronologically for Gemini)
+    const recentMessages = await db
       .select()
       .from(messages)
       .where(eq(messages.conversationId, conversationId))
-      .orderBy(asc(messages.createdAt))
+      .orderBy(desc(messages.createdAt))
       .limit(12);
+    const prevMessages = recentMessages.reverse();
 
     // Save user message
     const [savedUserMsg] = await db

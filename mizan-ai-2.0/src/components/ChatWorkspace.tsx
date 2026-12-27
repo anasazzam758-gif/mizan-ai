@@ -109,14 +109,14 @@ export function ChatWorkspace() {
   }
 
   async function handleLogout() {
+  try {
     await fetch("/api/auth/sign-out", { method: "POST" });
-    setUser(null);
-    setConversations([]);
-    setActiveConvId(null);
-    setMessages([]);
-    setDashboard(EMPTY_DASHBOARD);
-    setGuestRemaining(3);
+  } catch (err) {
+    console.error("Logout failed:", err);
+  } finally {
+    window.location.href = "/sign-in";
   }
+}
 
   async function sendMessage(textOverride?: string) {
     const text = (textOverride ?? input).trim();
