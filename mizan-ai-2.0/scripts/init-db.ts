@@ -1,0 +1,121 @@
+import "dotenv/config";
+import { neon } from "@neondatabase/serverless";
+
+async function main() {
+  const url = (process.env.DATABASE_URL || "").trim().replace(/^["']|["']$/g, "");
+  if (!url) throw new Error("DATABASE_URL missing");
+  const sql = neon(url);
+
+  console.log("Initializing Mizan AI 2.0 tables safely (CREATE TABLE IF NOT EXISTS)...");
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS mizan_users (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT,
+      google_id TEXT UNIQUE,
+      role TEXT NOT NULL DEFAULT 'USER',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS mizan_sessions (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES mizan_users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS mizan_profiles (
+      user_id UUID PRIMARY KEY REFERENCES mizan_users(id) ON DELETE CASCADE,
+      age INTEGER,
+      sex TEXT,
+      height_cm REAL,
+      weight_kg REAL,
+      goal TEXT DEFAULT 'maintain',
+      activity_level TEXT DEFAULT 'moderate',
+      exercise_frequency INTEGER,
+      exercise_type TEXT,
+      sleep_hours REAL,
+      dietary_preferences TEXT,
+      daily_calorie_target INTEGER NOT NULL DEFAULT 2000,
+      daily_protein_target INTEGER NOT NULL DEFAULT 130,
+      daily_carbs_target INTEGER NOT NULL DEFAULT 220,
+      daily_fat_target INTEGER NOT NULL DEFAULT 65,
+      onboarding_completed BOOLEAN NOT NULL DEFAULT FALSE,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS mizan_guest_sessions (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      token_hash TEXT NOT NULL UNIQUE,
+      message_count INTEGER NOT NULL DEFAULT 0,
+      claimed_by_user_id UUID REFERENCES mizan_users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL
+    );
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS mizan_conversations (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID REFERENCES mizan_users(id) ON DELETE CASCADE,
+      guest_session_id UUID,
+      title TEXT NOT NULL DEFAULT 'محادثة جديدة',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS mizan_messages (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      conversation_id UUID NOT NULL REFERENCES mizan_conversations(id) ON DELETE CASCADE,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      structured_card JSONB,
+      feedback TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS mizan_meals (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES mizan_users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      meal_type TEXT NOT NULL DEFAULT 'lunch',
+      quantity_grams REAL NOT NULL DEFAULT 100,
+      calories REAL NOT NULL DEFAULT 0,
+      protein REAL NOT NULL DEFAULT 0,
+      carbs REAL NOT NULL DEFAULT 0,
+      fat REAL NOT NULL DEFAULT 0,
+      fiber REAL,
+      source TEXT NOT NULL DEFAULT 'verified_db',
+      idempotency_key TEXT UNIQUE,
+      logged_date TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `;
+
+  await sql`CREATE INDEX IF NOT EXISTS mizan_sessions_user_idx ON mizan_sessions(user_id);`;
+  await sql`CREATE INDEX IF NOT EXISTS mizan_conv_user_idx ON mizan_conversations(user_id);`;
+  await sql`CREATE INDEX IF NOT EXISTS mizan_conv_guest_idx ON mizan_conversations(guest_session_id);`;
+  await sql`CREATE INDEX IF NOT EXISTS mizan_msg_conv_idx ON mizan_messages(conversation_id);`;
+  await sql`CREATE INDEX IF NOT EXISTS mizan_meals_user_date_idx ON mizan_meals(user_id, logged_date);`;
+
+  console.log("All Mizan AI 2.0 tables are ready (existing foods table untouched).");
+}
+
+main().catch((err) => {
+  console.error("Init DB failed:", err);
+  process.exit(1);
+});

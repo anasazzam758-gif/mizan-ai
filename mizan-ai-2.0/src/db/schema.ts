@@ -1,0 +1,124 @@
+import {
+  pgTable,
+  text,
+  integer,
+  real,
+  boolean,
+  timestamp,
+  uuid,
+  jsonb,
+  index,
+} from "drizzle-orm/pg-core";
+
+export const users = pgTable("mizan_users", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull(),
+  email: text("email").notNull().unique(),
+  passwordHash: text("password_hash"),
+  googleId: text("google_id").unique(),
+  role: text("role").notNull().default("USER"), // USER | MODERATOR | ADMIN | SUPER_ADMIN
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const sessions = pgTable(
+  "mizan_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [index("mizan_sessions_user_idx").on(table.userId)]
+);
+
+export const userProfiles = pgTable("mizan_profiles", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  age: integer("age"),
+  sex: text("sex"), // male | female | other
+  heightCm: real("height_cm"),
+  weightKg: real("weight_kg"),
+  goal: text("goal").default("maintain"), // weight_loss | maintain | muscle_gain | healthy_eating
+  activityLevel: text("activity_level").default("moderate"), // sedentary | light | moderate | active | very_active
+  exerciseFrequency: integer("exercise_frequency"),
+  exerciseType: text("exercise_type"),
+  sleepHours: real("sleep_hours"),
+  dietaryPreferences: text("dietary_preferences"),
+  dailyCalorieTarget: integer("daily_calorie_target").notNull().default(2000),
+  dailyProteinTarget: integer("daily_protein_target").notNull().default(130),
+  dailyCarbsTarget: integer("daily_carbs_target").notNull().default(220),
+  dailyFatTarget: integer("daily_fat_target").notNull().default(65),
+  onboardingCompleted: boolean("onboarding_completed").notNull().default(false),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const conversations = pgTable(
+  "mizan_conversations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    guestSessionId: uuid("guest_session_id"),
+    title: text("title").notNull().default("محادثة جديدة"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("mizan_conv_user_idx").on(table.userId),
+    index("mizan_conv_guest_idx").on(table.guestSessionId),
+  ]
+);
+
+export const messages = pgTable(
+  "mizan_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    role: text("role").notNull(), // user | assistant
+    content: text("content").notNull(),
+    structuredCard: jsonb("structured_card"),
+    feedback: text("feedback"), // up | down | null
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [index("mizan_msg_conv_idx").on(table.conversationId)]
+);
+
+export const meals = pgTable(
+  "mizan_meals",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    mealType: text("meal_type").notNull().default("lunch"), // breakfast | lunch | dinner | snack | custom
+    quantityGrams: real("quantity_grams").notNull().default(100),
+    calories: real("calories").notNull().default(0),
+    protein: real("protein").notNull().default(0),
+    carbs: real("carbs").notNull().default(0),
+    fat: real("fat").notNull().default(0),
+    fiber: real("fiber"),
+    source: text("source").notNull().default("verified_db"), // verified_db | estimate
+    idempotencyKey: text("idempotency_key").unique(),
+    loggedDate: text("logged_date").notNull(), // YYYY-MM-DD in user's local day
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [index("mizan_meals_user_date_idx").on(table.userId, table.loggedDate)]
+);
+
+export const guestSessions = pgTable("mizan_guest_sessions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  tokenHash: text("token_hash").notNull().unique(),
+  messageCount: integer("message_count").notNull().default(0),
+  claimedByUserId: uuid("claimed_by_user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+});
