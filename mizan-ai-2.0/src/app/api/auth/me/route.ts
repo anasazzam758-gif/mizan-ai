@@ -3,5 +3,5 @@ import { getCurrentUser } from "@/lib/auth/session";
 
 export async function GET() {
   const user = await getCurrentUser();
-  return NextResponse.json({ user });
+  return NextResponse.json({ user }, { headers: { "Cache-Control": "no-store, private" } });
 }

@@ -4,9 +4,11 @@ out
 .env
 .env.local
 .env.*.local
+.env*
+!.env.example
 *.log
 coverage
 .vercel
-
-.vercel
-.env*
+.ai-eval-results.json
+test-results
+playwright-report

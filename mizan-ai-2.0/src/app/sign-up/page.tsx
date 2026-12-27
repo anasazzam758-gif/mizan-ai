@@ -32,13 +32,15 @@ export default function SignUpPage() {
       }
       router.push("/");
       router.refresh();
+    } catch {
+      setError(isRtl ? "تعذر الاتصال بالخادم." : "Network error. Please try again.");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-off-white px-4 py-12">
+    <main className="flex min-h-screen items-center justify-center bg-off-white px-4 py-12">
       <div className="w-full max-w-md rounded-3xl border border-border-warm bg-white p-8 shadow-sm space-y-6">
         <div className="text-center space-y-2">
           <Link href="/" className="inline-flex items-center gap-2">
@@ -58,16 +60,18 @@ export default function SignUpPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700">
+            <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-800">
               {error}
             </div>
           )}
           <div>
-            <label className="block text-xs font-bold text-dark-green mb-1">
+            <label htmlFor="signup-name" className="block text-xs font-bold text-dark-green mb-1">
               {isRtl ? "الاسم" : "Name"}
             </label>
             <input
+              id="signup-name"
               type="text"
+              autoComplete="name"
               required
               minLength={2}
               value={name}
@@ -76,11 +80,13 @@ export default function SignUpPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-dark-green mb-1">
+            <label htmlFor="signup-email" className="block text-xs font-bold text-dark-green mb-1">
               {isRtl ? "البريد الإلكتروني" : "Email"}
             </label>
             <input
+              id="signup-email"
               type="email"
+              autoComplete="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -88,11 +94,13 @@ export default function SignUpPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-dark-green mb-1">
-              {isRtl ? "كلمة المرور (8 أحرف على الأقل)" : "Password (8+ characters)"}
+            <label htmlFor="signup-password" className="block text-xs font-bold text-dark-green mb-1">
+              {isRtl ? "كلمة المرور (8 أحرف تشمل حرفاً ورقماً)" : "Password (8+ chars, letter & number)"}
             </label>
             <input
+              id="signup-password"
               type="password"
+              autoComplete="new-password"
               required
               minLength={8}
               value={password}
@@ -109,13 +117,13 @@ export default function SignUpPage() {
           </button>
         </form>
 
-        <p className="text-center text-xs text-dark-green/70">
+        <p className="text-center text-xs text-dark-green/80">
           {isRtl ? "لديك حساب بالفعل؟ " : "Already have an account? "}
           <Link href="/sign-in" className="font-bold text-primary-green hover:underline">
             {isRtl ? "تسجيل الدخول" : "Sign In"}
           </Link>
         </p>
       </div>
-    </div>
+    </main>
   );
 }

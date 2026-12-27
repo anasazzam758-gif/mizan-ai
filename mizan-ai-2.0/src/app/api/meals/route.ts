@@ -5,57 +5,86 @@ import { meals } from "@/db/schema";
 import { eq, and, desc } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth/session";
 import { verifySameOrigin } from "@/lib/security/csrf";
-import { checkRateLimit } from "@/lib/security/rate-limit";
+import { checkRateLimitDistributed } from "@/lib/security/rate-limit";
+import { getFoodById } from "@/lib/nutrition/food-engine";
+import { scaleNutrients } from "@/lib/nutrition/calculator";
+
+const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const NO_STORE = { "Cache-Control": "no-store, private" };
 
 const createMealSchema = z.object({
   name: z.string().trim().min(1).max(160),
   mealType: z.enum(["breakfast", "lunch", "dinner", "snack", "custom"]).default("lunch"),
-  quantityGrams: z.number().min(1).max(5000).default(100),
-  calories: z.number().min(0).max(8000),
-  protein: z.number().min(0).max(500),
-  carbs: z.number().min(0).max(1000),
-  fat: z.number().min(0).max(500),
-  fiber: z.number().min(0).max(200).nullable().optional(),
-  source: z.enum(["verified_db", "estimate"]).default("verified_db"),
-  idempotencyKey: z.string().max(120).optional(),
-  loggedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  quantityGrams: z.number().finite().min(1).max(5000).default(100),
+  calories: z.number().finite().min(0).max(8000),
+  protein: z.number().finite().min(0).max(500),
+  carbs: z.number().finite().min(0).max(1000),
+  fat: z.number().finite().min(0).max(500),
+  fiber: z.number().finite().min(0).max(200).nullable().optional(),
+  source: z.enum(["verified_db", "estimate"]).default("estimate"),
+  matchedFoodId: z.string().trim().max(120).nullable().optional(),
+  idempotencyKey: z.string().trim().min(1).max(120).optional(),
+  loggedDate: z.string().regex(DATE_REGEX).optional(),
 });
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
 
   const url = new URL(req.url);
-  const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+  const rawDate = url.searchParams.get("date");
+  if (rawDate && !DATE_REGEX.test(rawDate)) {
+    return NextResponse.json({ error: "Invalid date format (expected YYYY-MM-DD)." }, { status: 400, headers: NO_STORE });
+  }
+  const date = rawDate || new Date().toISOString().slice(0, 10);
 
-  const list = await db
-    .select()
-    .from(meals)
-    .where(and(eq(meals.userId, user.id), eq(meals.loggedDate, date)))
-    .orderBy(desc(meals.createdAt));
+  try {
+    const list = await db
+      .select()
+      .from(meals)
+      .where(and(eq(meals.userId, user.id), eq(meals.loggedDate, date)))
+      .orderBy(desc(meals.createdAt));
 
-  return NextResponse.json({ meals: list });
+    return NextResponse.json({ meals: list }, { headers: NO_STORE });
+  } catch {
+    return NextResponse.json({ error: "Failed to load meals." }, { status: 500, headers: NO_STORE });
+  }
 }
 
 export async function POST(req: Request) {
-  if (!verifySameOrigin(req)) return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
+  if (!verifySameOrigin(req)) {
+    return NextResponse.json({ error: "Invalid origin" }, { status: 403, headers: NO_STORE });
+  }
   const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Please sign in to log meals." }, { status: 401 });
+  if (!user) {
+    return NextResponse.json({ error: "Please sign in to log meals." }, { status: 401, headers: NO_STORE });
+  }
 
-  const rl = checkRateLimit(`meals:${user.id}`, 30, 60 * 1000);
-  if (!rl.allowed) return NextResponse.json({ error: "Too many meal requests." }, { status: 429 });
+  const rl = await checkRateLimitDistributed(`meals:u:${user.id}`, 30, 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many meal requests." },
+      { status: 429, headers: { ...NO_STORE, "Retry-After": String(rl.retryAfterSec) } }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid meal payload." }, { status: 400, headers: NO_STORE });
+  }
+
+  const parsed = createMealSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid meal data." }, { status: 400, headers: NO_STORE });
+  }
 
   try {
-    const body = await req.json();
-    const parsed = createMealSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid meal data." }, { status: 400 });
-    }
-
     const d = parsed.data;
     const loggedDate = d.loggedDate || new Date().toISOString().slice(0, 10);
 
-    // Idempotency check to prevent accidental duplicate logging
+    // Idempotency check scoped strictly to this user
     if (d.idempotencyKey) {
       const [existing] = await db
         .select()
@@ -63,7 +92,37 @@ export async function POST(req: Request) {
         .where(and(eq(meals.userId, user.id), eq(meals.idempotencyKey, d.idempotencyKey)))
         .limit(1);
       if (existing) {
-        return NextResponse.json({ meal: existing, duplicate: true });
+        return NextResponse.json({ meal: existing, duplicate: true }, { headers: NO_STORE });
+      }
+    }
+
+    // Server-side deterministic nutrition verification (prevents fabricating "verified_db" values)
+    let calories = Math.round(d.calories);
+    let protein = Math.round(d.protein * 10) / 10;
+    let carbs = Math.round(d.carbs * 10) / 10;
+    let fat = Math.round(d.fat * 10) / 10;
+    let fiber: number | null = d.fiber ?? null;
+    let verifiedSource: "verified_db" | "estimate" = "estimate";
+
+    if (d.matchedFoodId) {
+      const dbFood = await getFoodById(d.matchedFoodId);
+      if (dbFood && dbFood.hasNutritionData && dbFood.calories !== null) {
+        const scaled = scaleNutrients(
+          {
+            calories: dbFood.calories,
+            protein: dbFood.protein ?? 0,
+            carbs: dbFood.carbs ?? 0,
+            fat: dbFood.fat ?? 0,
+            fiber: dbFood.fiber,
+          },
+          d.quantityGrams
+        );
+        calories = scaled.calories;
+        protein = scaled.protein;
+        carbs = scaled.carbs;
+        fat = scaled.fat;
+        fiber = scaled.fiber;
+        verifiedSource = dbFood.isEstimated ? "estimate" : "verified_db";
       }
     }
 
@@ -74,19 +133,19 @@ export async function POST(req: Request) {
         name: d.name,
         mealType: d.mealType,
         quantityGrams: d.quantityGrams,
-        calories: Math.round(d.calories),
-        protein: Math.round(d.protein * 10) / 10,
-        carbs: Math.round(d.carbs * 10) / 10,
-        fat: Math.round(d.fat * 10) / 10,
-        fiber: d.fiber ?? null,
-        source: d.source,
+        calories,
+        protein,
+        carbs,
+        fat,
+        fiber,
+        source: verifiedSource,
         idempotencyKey: d.idempotencyKey ?? null,
         loggedDate,
       })
       .returning();
 
-    return NextResponse.json({ meal: created }, { status: 201 });
+    return NextResponse.json({ meal: created }, { status: 201, headers: NO_STORE });
   } catch {
-    return NextResponse.json({ error: "Failed to log meal." }, { status: 500 });
+    return NextResponse.json({ error: "Failed to log meal." }, { status: 500, headers: NO_STORE });
   }
 }

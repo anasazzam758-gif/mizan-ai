@@ -9,10 +9,15 @@ export interface GeminiMessage {
 export interface GeminiResponse {
   ok: boolean;
   text?: string;
+  modelUsed?: string;
   errorCode?: "MISSING_KEY" | "INVALID_KEY" | "QUOTA_EXCEEDED" | "TIMEOUT" | "UPSTREAM_ERROR";
 }
 
-const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
+const FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-3.1-flash-lite",
+];
 
 export async function callGemini(params: {
   systemInstruction: string;
@@ -33,6 +38,8 @@ export async function callGemini(params: {
     ...params.history,
     { role: "user", parts: [{ text: params.userMessage }] },
   ];
+
+  let sawTimeout = false;
 
   for (const model of modelsToTry) {
     const controller = new AbortController();
@@ -83,18 +90,20 @@ export async function callGemini(params: {
       const data = await res.json();
       const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (typeof text === "string" && text.trim()) {
-        return { ok: true, text: text.trim() };
+        return { ok: true, text: text.trim(), modelUsed: model };
       }
     } catch (err) {
       clearTimeout(timeout);
       const isAbort = err instanceof Error && err.name === "AbortError";
+      if (isAbort) sawTimeout = true;
       logEvent("error", isAbort ? "gemini_timeout" : "gemini_network_error", {
         requestId: params.requestId,
         model,
       });
-      if (isAbort) return { ok: false, errorCode: "TIMEOUT" };
+      // Continue trying fallback models instead of failing immediately on single-model timeout
+      continue;
     }
   }
 
-  return { ok: false, errorCode: "UPSTREAM_ERROR" };
+  return { ok: false, errorCode: sawTimeout ? "TIMEOUT" : "UPSTREAM_ERROR" };
 }

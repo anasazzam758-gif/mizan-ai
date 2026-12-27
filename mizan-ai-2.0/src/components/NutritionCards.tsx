@@ -27,6 +27,7 @@ export function NutritionCard({
 }: Props) {
   const [logging, setLogging] = useState(false);
   const [logged, setLogged] = useState(false);
+  const [logError, setLogError] = useState<string | null>(null);
   const [cancelled, setCancelled] = useState(false);
   const [mealType, setMealType] = useState<string>(String(card.data?.mealType || "lunch"));
   const [grams, setGrams] = useState<number>(Number(card.data?.quantityGrams || 100));
@@ -43,6 +44,7 @@ export function NutritionCard({
     const fat = Math.round(Number(card.data.fat || 0) * scale * 10) / 10;
     const name = String(card.data.name || (isRtl ? "وجبة" : "Meal"));
     const isVerified = card.data.source === "verified_db";
+    const matchedFoodId = card.data.matchedFoodId ? String(card.data.matchedFoodId) : null;
 
     async function handleConfirm() {
       if (!isAuthenticated) {
@@ -50,6 +52,7 @@ export function NutritionCard({
         return;
       }
       setLogging(true);
+      setLogError(null);
       try {
         const res = await fetch("/api/meals", {
           method: "POST",
@@ -63,6 +66,7 @@ export function NutritionCard({
             carbs,
             fat,
             source: isVerified ? "verified_db" : "estimate",
+            matchedFoodId,
             idempotencyKey: `msg_${messageId}`,
             loggedDate: new Date().toISOString().slice(0, 10),
           }),
@@ -70,7 +74,12 @@ export function NutritionCard({
         if (res.ok) {
           setLogged(true);
           onMealLogged();
+        } else {
+          const data = await res.json().catch(() => ({}));
+          setLogError(data.error || (isRtl ? "تعذر حفظ الوجبة، حاول مرة أخرى." : "Failed to save meal. Please retry."));
         }
+      } catch {
+        setLogError(isRtl ? "تعذر الاتصال بالخادم لحفظ الوجبة." : "Network error while saving meal.");
       } finally {
         setLogging(false);
       }
@@ -78,7 +87,7 @@ export function NutritionCard({
 
     if (cancelled) {
       return (
-        <div className="mt-3 rounded-2xl border border-border-warm bg-off-white px-4 py-2.5 text-xs text-dark-green/60">
+        <div className="mt-3 rounded-2xl border border-border-warm bg-off-white px-4 py-2.5 text-xs text-dark-green/75">
           {isRtl ? "تم إلغاء تسجيل الوجبة." : "Meal logging cancelled."}
         </div>
       );
@@ -88,11 +97,11 @@ export function NutritionCard({
       <div className="mt-3 rounded-2xl border border-primary-green/25 bg-off-white p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Utensils className="h-4 w-4 text-primary-green" />
+            <Utensils className="h-4 w-4 text-primary-green" aria-hidden="true" />
             <span className="font-bold text-sm text-dark-green">{name}</span>
           </div>
           <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-primary-green border border-border-warm">
-            <Database className="h-3 w-3" />
+            <Database className="h-3 w-3" aria-hidden="true" />
             {isVerified
               ? isRtl ? "موثّق من القاعدة" : "Verified DB"
               : isRtl ? "تقدير غذائي" : "Estimate"}
@@ -101,22 +110,28 @@ export function NutritionCard({
 
         <div className="grid grid-cols-4 gap-2 text-center">
           <div className="rounded-xl bg-white p-2 border border-border-warm">
-            <p className="text-[10px] text-dark-green/60">{isRtl ? "سعرات" : "Kcal"}</p>
+            <p className="text-[11px] text-dark-green/75">{isRtl ? "سعرات" : "Kcal"}</p>
             <p className="font-extrabold text-sm text-dark-green tabular-nums">{calories}</p>
           </div>
           <div className="rounded-xl bg-white p-2 border border-border-warm">
-            <p className="text-[10px] text-dark-green/60">{isRtl ? "بروتين" : "Protein"}</p>
+            <p className="text-[11px] text-dark-green/75">{isRtl ? "بروتين" : "Protein"}</p>
             <p className="font-extrabold text-sm text-primary-green tabular-nums">{protein}g</p>
           </div>
           <div className="rounded-xl bg-white p-2 border border-border-warm">
-            <p className="text-[10px] text-dark-green/60">{isRtl ? "كارب" : "Carbs"}</p>
+            <p className="text-[11px] text-dark-green/75">{isRtl ? "كارب" : "Carbs"}</p>
             <p className="font-extrabold text-sm text-accent-orange tabular-nums">{carbs}g</p>
           </div>
           <div className="rounded-xl bg-white p-2 border border-border-warm">
-            <p className="text-[10px] text-dark-green/60">{isRtl ? "دهون" : "Fat"}</p>
+            <p className="text-[11px] text-dark-green/75">{isRtl ? "دهون" : "Fat"}</p>
             <p className="font-extrabold text-sm text-dark-green tabular-nums">{fat}g</p>
           </div>
         </div>
+
+        {logError && (
+          <p role="alert" className="text-xs font-semibold text-red-700">
+            {logError}
+          </p>
+        )}
 
         {!logged ? (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -125,12 +140,14 @@ export function NutritionCard({
                 type="number"
                 min={10}
                 max={3000}
+                aria-label={isRtl ? "الكمية بالغرام" : "Quantity in grams"}
                 value={grams}
                 onChange={(e) => setGrams(Math.max(10, Number(e.target.value) || 100))}
                 className="w-20 rounded-lg border border-border-warm bg-white px-2 py-1 text-xs font-bold text-dark-green"
               />
-              <span className="text-dark-green/60">{isRtl ? "غرام" : "g"}</span>
+              <span className="text-dark-green/75">{isRtl ? "غرام" : "g"}</span>
               <select
+                aria-label={isRtl ? "نوع الوجبة" : "Meal type"}
                 value={mealType}
                 onChange={(e) => setMealType(e.target.value)}
                 className="rounded-lg border border-border-warm bg-white px-2 py-1 text-xs font-semibold text-dark-green"
@@ -144,17 +161,19 @@ export function NutritionCard({
 
             <div className="flex items-center gap-2">
               <button
+                type="button"
                 onClick={() => setCancelled(true)}
-                className="rounded-xl border border-border-warm bg-white px-3 py-1.5 text-xs font-semibold text-dark-green/70 hover:bg-off-white cursor-pointer"
+                className="rounded-xl border border-border-warm bg-white px-3 py-1.5 text-xs font-semibold text-dark-green/80 hover:bg-off-white cursor-pointer"
               >
                 {isRtl ? "إلغاء" : "Cancel"}
               </button>
               <button
+                type="button"
                 onClick={handleConfirm}
                 disabled={logging}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-accent-orange px-4 py-1.5 text-xs font-bold text-white hover:bg-accent-orange-hover disabled:opacity-60 cursor-pointer"
               >
-                <CheckCircle2 className="h-3.5 w-3.5" />
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                 {logging
                   ? isRtl ? "جارٍ الحفظ..." : "Saving..."
                   : isRtl ? "تأكيد التسجيل" : "Confirm Log"}
@@ -163,7 +182,7 @@ export function NutritionCard({
           </div>
         ) : (
           <div className="flex items-center gap-1.5 text-xs font-bold text-primary-green pt-1">
-            <CheckCircle2 className="h-4 w-4" />
+            <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
             {isRtl ? "تم تسجيل الوجبة وتحديث يومك بنجاح!" : "Meal logged and daily totals updated!"}
           </div>
         )}
@@ -182,7 +201,7 @@ export function NutritionCard({
             {Math.round(Number(card.data.calories || 0))} kcal
           </span>
         </div>
-        <div className="flex gap-4 text-xs font-semibold text-dark-green/80">
+        <div className="flex gap-4 text-xs font-semibold text-dark-green/85">
           <span>{isRtl ? "بروتين:" : "Protein:"} {Number(card.data.protein || 0)}g</span>
           <span>{isRtl ? "كارب:" : "Carbs:"} {Number(card.data.carbs || 0)}g</span>
           <span>{isRtl ? "دهون:" : "Fat:"} {Number(card.data.fat || 0)}g</span>
@@ -199,16 +218,16 @@ export function NutritionCard({
       <div className="mt-3 rounded-2xl border border-primary-green/20 bg-off-white p-4 space-y-2">
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 font-bold text-sm text-dark-green">
-            <Activity className="h-4 w-4 text-primary-green" />
+            <Activity className="h-4 w-4 text-primary-green" aria-hidden="true" />
             {String(card.data.activity || "Activity")} ({mins} {isRtl ? "دقيقة" : "min"})
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-accent-orange/15 px-3 py-0.5 text-xs font-extrabold text-accent-orange tabular-nums">
-            <Flame className="h-3.5 w-3.5" />
+          <span className="inline-flex items-center gap-1 rounded-full bg-accent-orange/10 px-3 py-0.5 text-xs font-extrabold text-accent-orange-hover tabular-nums">
+            <Flame className="h-3.5 w-3.5" aria-hidden="true" />
             {low}–{high} kcal
           </span>
         </div>
-        <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-dark-green/70">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-accent-orange mt-0.5" />
+        <p className="flex items-start gap-1.5 text-xs leading-relaxed text-dark-green/80">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-accent-orange mt-0.5" aria-hidden="true" />
           {isRtl ? String(card.data.safetyNoteAr || "") : String(card.data.safetyNoteEn || "")}
         </p>
       </div>
@@ -228,7 +247,7 @@ export function NutritionCard({
         <div className="h-2 w-full overflow-hidden rounded-full bg-white">
           <div className="h-full rounded-full bg-primary-green" style={{ width: `${pct}%` }} />
         </div>
-        <div className="flex justify-between text-[11px] text-dark-green/75">
+        <div className="flex justify-between text-xs text-dark-green/80">
           <span>{isRtl ? "الوجبات:" : "Meals:"} {Number(card.data.mealCount || 0)}</span>
           <span>P: {Number(card.data.protein || 0)}g</span>
           <span>C: {Number(card.data.carbs || 0)}g</span>

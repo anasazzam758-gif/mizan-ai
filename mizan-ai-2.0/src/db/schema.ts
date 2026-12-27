@@ -8,18 +8,30 @@ import {
   uuid,
   jsonb,
   index,
+  uniqueIndex,
+  check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
-export const users = pgTable("mizan_users", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  name: text("name").notNull(),
-  email: text("email").notNull().unique(),
-  passwordHash: text("password_hash"),
-  googleId: text("google_id").unique(),
-  role: text("role").notNull().default("USER"), // USER | MODERATOR | ADMIN | SUPER_ADMIN
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+export const users = pgTable(
+  "mizan_users",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: text("name").notNull(),
+    email: text("email").notNull().unique(),
+    passwordHash: text("password_hash"),
+    googleId: text("google_id").unique(),
+    role: text("role").notNull().default("USER"), // USER | MODERATOR | ADMIN | SUPER_ADMIN
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check(
+      "mizan_users_role_chk",
+      sql`${table.role} IN ('USER', 'MODERATOR', 'ADMIN', 'SUPER_ADMIN')`
+    ),
+  ]
+);
 
 export const sessions = pgTable(
   "mizan_sessions",
@@ -29,10 +41,13 @@ export const sessions = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
-    expiresAt: timestamp("expires_at").notNull(),
-    createdAt: timestamp("created_at").defaultNow().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("mizan_sessions_user_idx").on(table.userId)]
+  (table) => [
+    index("mizan_sessions_user_idx").on(table.userId),
+    index("mizan_sessions_expires_idx").on(table.expiresAt),
+  ]
 );
 
 export const userProfiles = pgTable("mizan_profiles", {
@@ -54,21 +69,39 @@ export const userProfiles = pgTable("mizan_profiles", {
   dailyCarbsTarget: integer("daily_carbs_target").notNull().default(220),
   dailyFatTarget: integer("daily_fat_target").notNull().default(65),
   onboardingCompleted: boolean("onboarding_completed").notNull().default(false),
-  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const guestSessions = pgTable(
+  "mizan_guest_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tokenHash: text("token_hash").notNull().unique(),
+    messageCount: integer("message_count").notNull().default(0),
+    claimedByUserId: uuid("claimed_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("mizan_guest_expires_idx").on(table.expiresAt)]
+);
 
 export const conversations = pgTable(
   "mizan_conversations",
   {
     id: uuid("id").defaultRandom().primaryKey(),
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
-    guestSessionId: uuid("guest_session_id"),
+    guestSessionId: uuid("guest_session_id").references(() => guestSessions.id, {
+      onDelete: "set null",
+    }),
     title: text("title").notNull().default("محادثة جديدة"),
-    createdAt: timestamp("created_at").defaultNow().notNull(),
-    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index("mizan_conv_user_idx").on(table.userId),
+    index("mizan_conv_user_updated_idx").on(table.userId, table.updatedAt),
     index("mizan_conv_guest_idx").on(table.guestSessionId),
   ]
 );
@@ -84,9 +117,12 @@ export const messages = pgTable(
     content: text("content").notNull(),
     structuredCard: jsonb("structured_card"),
     feedback: text("feedback"), // up | down | null
-    createdAt: timestamp("created_at").defaultNow().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("mizan_msg_conv_idx").on(table.conversationId)]
+  (table) => [
+    index("mizan_msg_conv_idx").on(table.conversationId),
+    index("mizan_msg_conv_created_idx").on(table.conversationId, table.createdAt),
+  ]
 );
 
 export const meals = pgTable(
@@ -105,20 +141,22 @@ export const meals = pgTable(
     fat: real("fat").notNull().default(0),
     fiber: real("fiber"),
     source: text("source").notNull().default("verified_db"), // verified_db | estimate
-    idempotencyKey: text("idempotency_key").unique(),
+    idempotencyKey: text("idempotency_key"),
     loggedDate: text("logged_date").notNull(), // YYYY-MM-DD in user's local day
-    createdAt: timestamp("created_at").defaultNow().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("mizan_meals_user_date_idx").on(table.userId, table.loggedDate)]
+  (table) => [
+    index("mizan_meals_user_date_idx").on(table.userId, table.loggedDate),
+    uniqueIndex("mizan_meals_user_idempotency_uq").on(table.userId, table.idempotencyKey),
+  ]
 );
 
-export const guestSessions = pgTable("mizan_guest_sessions", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  tokenHash: text("token_hash").notNull().unique(),
-  messageCount: integer("message_count").notNull().default(0),
-  claimedByUserId: uuid("claimed_by_user_id").references(() => users.id, {
-    onDelete: "set null",
-  }),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  expiresAt: timestamp("expires_at").notNull(),
-});
+export const rateLimits = pgTable(
+  "mizan_rate_limits",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull().default(1),
+    resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("mizan_rate_limits_reset_idx").on(table.resetAt)]
+);

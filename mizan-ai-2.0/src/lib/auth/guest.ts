@@ -50,8 +50,8 @@ export async function getOrCreateGuestSession() {
 
 /**
  * Safely migrates eligible unclaimed guest conversations to an authenticated user
- * upon sign-in or sign-up. Validates server-side token hash and marks session claimed
- * so it can never be reused or hijacked.
+ * upon sign-in or sign-up. Uses an atomic UPDATE ... RETURNING lock so concurrent
+ * requests can never both claim the same guest session or steal conversations.
  */
 export async function claimGuestSessionForUser(userId: string): Promise<number> {
   try {
@@ -60,9 +60,9 @@ export async function claimGuestSessionForUser(userId: string): Promise<number> 
     if (!rawToken) return 0;
 
     const tokenHash = hashToken(rawToken);
-    const [guest] = await db
-      .select()
-      .from(guestSessions)
+    const [claimed] = await db
+      .update(guestSessions)
+      .set({ claimedByUserId: userId })
       .where(
         and(
           eq(guestSessions.tokenHash, tokenHash),
@@ -70,27 +70,20 @@ export async function claimGuestSessionForUser(userId: string): Promise<number> 
           gt(guestSessions.expiresAt, new Date())
         )
       )
-      .limit(1);
+      .returning({ id: guestSessions.id });
 
-    if (!guest) {
-      cookieStore.delete(GUEST_COOKIE_NAME);
+    cookieStore.delete(GUEST_COOKIE_NAME);
+
+    if (!claimed) {
       return 0;
     }
 
-    // Mark guest session claimed first (atomic ownership lock)
-    await db
-      .update(guestSessions)
-      .set({ claimedByUserId: userId })
-      .where(and(eq(guestSessions.id, guest.id), isNull(guestSessions.claimedByUserId)));
-
-    // Attach guest conversations to this user
     const moved = await db
       .update(conversations)
       .set({ userId, guestSessionId: null, updatedAt: new Date() })
-      .where(and(eq(conversations.guestSessionId, guest.id), isNull(conversations.userId)))
+      .where(and(eq(conversations.guestSessionId, claimed.id), isNull(conversations.userId)))
       .returning({ id: conversations.id });
 
-    cookieStore.delete(GUEST_COOKIE_NAME);
     return moved.length;
   } catch {
     return 0;

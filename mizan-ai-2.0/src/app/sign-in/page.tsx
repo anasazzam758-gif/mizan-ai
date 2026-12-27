@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLocale } from "@/lib/i18n/LocaleContext";
@@ -13,6 +13,18 @@ export default function SignInPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oauthErr = params.get("error");
+    if (oauthErr) {
+      setError(
+        isRtl
+          ? "تعذر تسجيل الدخول عبر Google. يرجى المحاولة مرة أخرى."
+          : "Google sign-in could not be completed. Please try again."
+      );
+    }
+  }, [isRtl]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -29,15 +41,18 @@ export default function SignInPage() {
         setError(data.error || "Sign in failed");
         return;
       }
-      router.push(data.user?.role === "SUPER_ADMIN" ? "/admin" : "/");
+      const isAdmin = data.user?.role === "SUPER_ADMIN" || data.user?.role === "ADMIN";
+      router.push(isAdmin ? "/admin" : "/");
       router.refresh();
+    } catch {
+      setError(isRtl ? "تعذر الاتصال بالخادم." : "Network error. Please try again.");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-off-white px-4 py-12">
+    <main className="flex min-h-screen items-center justify-center bg-off-white px-4 py-12">
       <div className="w-full max-w-md rounded-3xl border border-border-warm bg-white p-8 shadow-sm space-y-6">
         <div className="text-center space-y-2">
           <Link href="/" className="inline-flex items-center gap-2">
@@ -46,7 +61,7 @@ export default function SignInPage() {
           <h1 className="text-2xl font-extrabold text-dark-green">
             {isRtl ? "تسجيل الدخول إلى ميزان" : "Sign in to Mizan"}
           </h1>
-          <p className="text-xs text-dark-green/65">
+          <p className="text-xs text-dark-green/75">
             {isRtl
               ? "سيتم حفظ ونقل محادثتك الحالية تلقائياً إلى حسابك."
               : "Your current guest conversation transfers automatically."}
@@ -60,23 +75,25 @@ export default function SignInPage() {
           {isRtl ? "المتابعة باستخدام Google" : "Continue with Google"}
         </a>
 
-        <div className="relative text-center text-xs text-dark-green/45">
+        <div className="relative text-center text-xs text-dark-green/75">
           <span className="bg-white px-3 relative z-10">{isRtl ? "أو بالبريد الإلكتروني" : "or with email"}</span>
           <div className="absolute inset-x-0 top-1/2 h-px bg-border-warm" />
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700">
+            <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-800">
               {error}
             </div>
           )}
           <div>
-            <label className="block text-xs font-bold text-dark-green mb-1">
+            <label htmlFor="signin-email" className="block text-xs font-bold text-dark-green mb-1">
               {isRtl ? "البريد الإلكتروني" : "Email"}
             </label>
             <input
+              id="signin-email"
               type="email"
+              autoComplete="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -84,11 +101,13 @@ export default function SignInPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-dark-green mb-1">
+            <label htmlFor="signin-password" className="block text-xs font-bold text-dark-green mb-1">
               {isRtl ? "كلمة المرور" : "Password"}
             </label>
             <input
+              id="signin-password"
               type="password"
+              autoComplete="current-password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -104,13 +123,13 @@ export default function SignInPage() {
           </button>
         </form>
 
-        <p className="text-center text-xs text-dark-green/70">
+        <p className="text-center text-xs text-dark-green/80">
           {isRtl ? "ليس لديك حساب؟ " : "Don't have an account? "}
           <Link href="/sign-up" className="font-bold text-primary-green hover:underline">
             {isRtl ? "إنشاء حساب جديد" : "Create Account"}
           </Link>
         </p>
       </div>
-    </div>
+    </main>
   );
 }

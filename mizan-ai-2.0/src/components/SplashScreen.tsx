@@ -15,8 +15,8 @@ export function SplashScreen() {
     const fadeTimer = setTimeout(() => {
       setFading(true);
       sessionStorage.setItem("mizan_splash_seen", "1");
-    }, 1500);
-    const hideTimer = setTimeout(() => setVisible(false), 1950);
+    }, 900);
+    const hideTimer = setTimeout(() => setVisible(false), 1250);
     return () => {
       clearTimeout(fadeTimer);
       clearTimeout(hideTimer);
@@ -27,17 +27,18 @@ export function SplashScreen() {
 
   return (
     <div
-      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-white transition-opacity duration-400 ${
+      aria-hidden="true"
+      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-white transition-opacity duration-300 ${
         fading ? "opacity-0 pointer-events-none" : "opacity-100"
       }`}
     >
       <div className="flex flex-col items-center gap-4">
         <MizanLogo size={64} className="shadow-lg rounded-2xl animate-pulse" />
         <div className="text-center">
-          <h1 className="text-2xl font-extrabold tracking-tight text-dark-green">
+          <p className="text-2xl font-extrabold tracking-tight text-dark-green">
             ميزان <span className="text-accent-orange">AI</span>
-          </h1>
-          <p className="mt-1 text-xs font-medium text-dark-green/60">
+          </p>
+          <p className="mt-1 text-xs font-medium text-dark-green/75">
             Mizan — AI Nutrition Coach
           </p>
         </div>

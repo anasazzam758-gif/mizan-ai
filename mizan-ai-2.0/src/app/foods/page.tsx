@@ -10,10 +10,12 @@ interface FoodItem {
   id: string;
   name: string;
   nameAr: string | null;
-  calories: number;
-  protein: number;
-  carbs: number;
-  fat: number;
+  calories: number | null;
+  protein: number | null;
+  carbs: number | null;
+  fat: number | null;
+  hasNutritionData?: boolean;
+  isEstimated?: boolean;
 }
 
 export default function FoodExplorerPage() {
@@ -21,17 +23,26 @@ export default function FoodExplorerPage() {
   const [query, setQuery] = useState("");
   const [foods, setFoods] = useState<FoodItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => {
       setLoading(true);
+      setLoadError(null);
       fetch(`/api/foods?q=${encodeURIComponent(query)}`)
-        .then((r) => (r.ok ? r.json() : { foods: [] }))
+        .then((r) => {
+          if (!r.ok) throw new Error("Failed to load foods");
+          return r.json();
+        })
         .then((d) => setFoods(d.foods || []))
+        .catch(() => {
+          setFoods([]);
+          setLoadError(isRtl ? "تعذر تحميل قاعدة بيانات الأطعمة." : "Unable to load food database.");
+        })
         .finally(() => setLoading(false));
     }, 250);
     return () => clearTimeout(t);
-  }, [query]);
+  }, [query, isRtl]);
 
   return (
     <div className="min-h-screen bg-off-white">
@@ -42,50 +53,69 @@ export default function FoodExplorerPage() {
             <span>{isRtl ? "ميزان — مستكشف الأطعمة" : "Mizan — Food Explorer"}</span>
           </Link>
           <Link href="/" className="inline-flex items-center gap-1 text-xs font-bold text-primary-green hover:underline">
-            {isRtl ? <ArrowRight className="h-3.5 w-3.5" /> : <ArrowLeft className="h-3.5 w-3.5" />}
+            {isRtl ? <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" /> : <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />}
             {isRtl ? "العودة للمحادثة" : "Back to Chat"}
           </Link>
         </div>
       </header>
 
       <main className="mx-auto max-w-5xl px-4 py-8 space-y-6">
+        <h1 className="text-xl font-extrabold text-dark-green">
+          {isRtl ? "قاعدة بيانات ميزان الغذائية" : "Mizan Verified Food Database"}
+        </h1>
+
         <div className="flex items-center gap-2 rounded-2xl border border-border-warm bg-white px-4 py-3 shadow-xs">
-          <Search className="h-4 w-4 text-dark-green/50" />
+          <Search className="h-4 w-4 text-dark-green/70" aria-hidden="true" />
           <input
+            type="search"
+            aria-label={isRtl ? "ابحث في قاعدة بيانات الأطعمة" : "Search food database"}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={isRtl ? "ابحث في قاعدة بيانات ميزان (دجاج، منقوشة، رز...)" : "Search Mizan food database..."}
-            className="w-full bg-transparent text-sm outline-none"
+            className="w-full bg-transparent text-sm text-dark-green outline-none placeholder:text-dark-green/65"
           />
         </div>
 
+        {loadError && (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs font-bold text-red-800">
+            {loadError}
+          </div>
+        )}
+
         {loading ? (
-          <p className="text-center text-sm text-dark-green/60 py-10">
+          <p role="status" className="text-center text-sm text-dark-green/75 py-10">
             {isRtl ? "جارٍ البحث في قاعدة البيانات..." : "Searching database..."}
           </p>
         ) : foods.length === 0 ? (
-          <p className="text-center text-sm text-dark-green/60 py-10">
+          <p className="text-center text-sm text-dark-green/75 py-10">
             {isRtl ? "لم يتم العثور على أصناف مطابقة." : "No matching foods found."}
           </p>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {foods.map((f) => (
-              <div key={f.id} className="rounded-2xl border border-border-warm bg-white p-4 space-y-2">
+              <article key={f.id} className="rounded-2xl border border-border-warm bg-white p-4 space-y-2">
                 <div className="flex items-start justify-between gap-2">
-                  <h3 className="font-bold text-sm text-dark-green">
+                  <h2 className="font-bold text-sm text-dark-green">
                     {isRtl && f.nameAr ? f.nameAr : f.name}
-                  </h3>
-                  <span className="rounded-full bg-accent-orange/15 px-2.5 py-0.5 text-xs font-extrabold text-accent-orange tabular-nums">
-                    {Math.round(f.calories)} kcal
+                  </h2>
+                  <span className="shrink-0 rounded-full bg-accent-orange/10 px-2.5 py-0.5 text-xs font-extrabold text-accent-orange-hover tabular-nums">
+                    {f.calories !== null ? `${Math.round(f.calories)} kcal` : isRtl ? "راجع العبوة" : "Check label"}
                   </span>
                 </div>
-                <p className="text-[11px] text-dark-green/60">{isRtl ? "لكل 100 غرام" : "Per 100g"}</p>
-                <div className="flex justify-between pt-1 text-xs font-semibold text-dark-green/80 border-t border-border-warm">
-                  <span>P: {f.protein}g</span>
-                  <span>C: {f.carbs}g</span>
-                  <span>F: {f.fat}g</span>
+                <p className="text-xs text-dark-green/75">
+                  {isRtl ? "لكل 100 غرام" : "Per 100g"} ·{" "}
+                  {f.calories === null
+                    ? isRtl ? "بيانات غير متوفرة" : "Data unavailable"
+                    : f.isEstimated
+                    ? isRtl ? "تقدير إقليمي" : "Regional estimate"
+                    : isRtl ? "موثّق" : "Verified"}
+                </p>
+                <div className="flex justify-between pt-1 text-xs font-semibold text-dark-green/85 border-t border-border-warm">
+                  <span>P: {f.protein !== null ? `${f.protein}g` : "—"}</span>
+                  <span>C: {f.carbs !== null ? `${f.carbs}g` : "—"}</span>
+                  <span>F: {f.fat !== null ? `${f.fat}g` : "—"}</span>
                 </div>
-              </div>
+              </article>
             ))}
           </div>
         )}

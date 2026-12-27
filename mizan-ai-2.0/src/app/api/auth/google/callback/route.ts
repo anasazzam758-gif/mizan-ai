@@ -1,12 +1,20 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { timingSafeEqual } from "crypto";
 import { db } from "@/db";
 import { users, userProfiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { createSession } from "@/lib/auth/session";
+import { createSession, isAdminRole } from "@/lib/auth/session";
 import { claimGuestSessionForUser } from "@/lib/auth/guest";
 import { getEnvClean, getAppOrigin } from "@/lib/security/env";
 import { logEvent } from "@/lib/security/logger";
+
+function safeStateEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -19,23 +27,30 @@ export async function GET(req: Request) {
 
   const cookieStore = await cookies();
   const savedState = cookieStore.get("google_oauth_state")?.value;
+  const codeVerifier = cookieStore.get("google_oauth_verifier")?.value;
   cookieStore.delete("google_oauth_state");
+  cookieStore.delete("google_oauth_verifier");
 
-  if (!code || !state || state !== savedState) {
+  if (!code || !state || !savedState || !safeStateEquals(state, savedState)) {
     return NextResponse.redirect(`${origin}/sign-in?error=oauth_state`);
   }
 
   try {
+    const tokenParams = new URLSearchParams({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: `${origin}/api/auth/google/callback`,
+      grant_type: "authorization_code",
+    });
+    if (codeVerifier) {
+      tokenParams.set("code_verifier", codeVerifier);
+    }
+
     const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        code,
-        client_id: clientId,
-        client_secret: clientSecret,
-        redirect_uri: `${origin}/api/auth/google/callback`,
-        grant_type: "authorization_code",
-      }),
+      body: tokenParams,
     });
 
     if (!tokenRes.ok) {
@@ -43,37 +58,60 @@ export async function GET(req: Request) {
     }
 
     const tokenData = await tokenRes.json();
+    if (!tokenData?.access_token) {
+      return NextResponse.redirect(`${origin}/sign-in?error=oauth_token`);
+    }
+
     const profileRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
       headers: { Authorization: `Bearer ${tokenData.access_token}` },
     });
-    const profile = await profileRes.json();
-
-    const email = String(profile.email || "").toLowerCase().trim();
-    const googleId = String(profile.id || "");
-    const name = String(profile.name || email.split("@")[0]);
-
-    if (!email) {
-      return NextResponse.redirect(`${origin}/sign-in?error=no_email`);
+    if (!profileRes.ok) {
+      return NextResponse.redirect(`${origin}/sign-in?error=oauth_profile`);
     }
 
-    let [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    const profile = await profileRes.json();
+    const email = String(profile.email || "").toLowerCase().trim();
+    const googleId = String(profile.id || "").trim();
+    const verifiedEmail = profile.verified_email === true;
+    const name = String(profile.name || email.split("@")[0]).slice(0, 80);
+
+    if (!email || !googleId || !verifiedEmail) {
+      return NextResponse.redirect(`${origin}/sign-in?error=unverified_email`);
+    }
+
+    // Look up by googleId first, then by verified email
+    let [user] = await db.select().from(users).where(eq(users.googleId, googleId)).limit(1);
+
     if (!user) {
-      const [created] = await db
-        .insert(users)
-        .values({ name, email, googleId, role: "USER" })
-        .returning();
-      user = created;
-      await db.insert(userProfiles).values({ userId: user.id }).onConflictDoNothing();
-    } else if (!user.googleId) {
-      await db.update(users).set({ googleId }).where(eq(users.id, user.id));
+      const [byEmail] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+      if (byEmail) {
+        if (byEmail.googleId && byEmail.googleId !== googleId) {
+          logEvent("warn", "google_oauth_id_mismatch", { userId: byEmail.id });
+          return NextResponse.redirect(`${origin}/sign-in?error=oauth_conflict`);
+        }
+        await db
+          .update(users)
+          .set({ googleId, updatedAt: new Date() })
+          .where(eq(users.id, byEmail.id));
+        user = { ...byEmail, googleId };
+      } else {
+        const [created] = await db
+          .insert(users)
+          .values({ name, email, googleId, role: "USER" })
+          .returning();
+        user = created;
+        await db.insert(userProfiles).values({ userId: user.id }).onConflictDoNothing();
+      }
     }
 
     await createSession(user.id);
     await claimGuestSessionForUser(user.id);
 
-    return NextResponse.redirect(user.role === "SUPER_ADMIN" ? `${origin}/admin` : `${origin}/`);
+    return NextResponse.redirect(isAdminRole(user.role) ? `${origin}/admin` : `${origin}/`);
   } catch (err) {
-    logEvent("error", "google_oauth_callback_failed", { error: String(err) });
+    logEvent("error", "google_oauth_callback_failed", {
+      error: err instanceof Error ? err.message : "unknown",
+    });
     return NextResponse.redirect(`${origin}/sign-in?error=oauth_failed`);
   }
 }

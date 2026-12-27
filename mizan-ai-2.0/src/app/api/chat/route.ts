@@ -3,7 +3,7 @@ import { randomUUID } from "crypto";
 import { z } from "zod";
 import { db } from "@/db";
 import { conversations, messages, userProfiles, meals, guestSessions } from "@/db/schema";
-import { eq, and, desc, sql } from "drizzle-orm";
+import { eq, and, desc, isNull, gt, sql } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getOrCreateGuestSession, MAX_GUEST_MESSAGES } from "@/lib/auth/guest";
 import { runNutritionOrchestrator } from "@/lib/ai/orchestrator";
@@ -18,10 +18,12 @@ const chatSchema = z.object({
   localDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
+const NO_STORE = { "Cache-Control": "no-store, private" };
+
 export async function POST(req: Request) {
   const requestId = randomUUID();
   if (!verifySameOrigin(req)) {
-    return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
+    return NextResponse.json({ error: "Invalid origin" }, { status: 403, headers: NO_STORE });
   }
 
   const user = await getCurrentUser();
@@ -32,34 +34,68 @@ export async function POST(req: Request) {
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Rate limit exceeded. Please wait a moment." },
-      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      { status: 429, headers: { ...NO_STORE, "Retry-After": String(rl.retryAfterSec) } }
     );
   }
 
+  let body: unknown;
   try {
-    const body = await req.json();
-    const parsed = chatSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid message payload." }, { status: 400 });
-    }
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid message payload." }, { status: 400, headers: NO_STORE });
+  }
 
+  const parsed = chatSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid message payload." }, { status: 400, headers: NO_STORE });
+  }
+
+  try {
     const { message, locale } = parsed.data;
     const todayDate = parsed.data.localDate || new Date().toISOString().slice(0, 10);
     let conversationId = parsed.data.conversationId || null;
     let guestRemaining: number | null = null;
     let guestSessionId: string | null = null;
+    let guestCharged = false;
 
-    // Guest Mode Atomic Server-Side Enforcement (Prevents TOCTOU race condition)
     if (!user) {
       const guest = await getOrCreateGuestSession();
       guestSessionId = guest.id;
+    }
 
+    // 1. Verify existing conversation ownership BEFORE consuming guest quota (fixes F-002 premature burn)
+    if (conversationId) {
+      const [existingConv] = await db
+        .select({ id: conversations.id })
+        .from(conversations)
+        .where(
+          user
+            ? and(eq(conversations.id, conversationId), eq(conversations.userId, user.id))
+            : and(
+                eq(conversations.id, conversationId),
+                eq(conversations.guestSessionId, guestSessionId!)
+              )
+        )
+        .limit(1);
+
+      if (!existingConv) {
+        return NextResponse.json(
+          { error: "Conversation not found." },
+          { status: 404, headers: NO_STORE }
+        );
+      }
+    }
+
+    // 2. Guest Mode Atomic Server-Side Enforcement (Prevents TOCTOU race & rejects claimed/expired)
+    if (!user && guestSessionId) {
       const [updatedGuest] = await db
         .update(guestSessions)
         .set({ messageCount: sql`${guestSessions.messageCount} + 1` })
         .where(
           and(
-            eq(guestSessions.id, guest.id),
+            eq(guestSessions.id, guestSessionId),
+            isNull(guestSessions.claimedByUserId),
+            gt(guestSessions.expiresAt, new Date()),
             sql`${guestSessions.messageCount} < ${MAX_GUEST_MESSAGES}`
           )
         )
@@ -75,32 +111,16 @@ export async function POST(req: Request) {
                 ? "وصلت للحد المجاني للزوار (3 أسئلة). سجّل الدخول مجاناً لحفظ محادثتك ومتابعة يومك!"
                 : "You've reached the 3 free guest messages. Sign in for free to keep your conversation and track your daily goals!",
           },
-          { status: 402 }
+          { status: 402, headers: NO_STORE }
         );
       }
 
+      guestCharged = true;
       guestRemaining = Math.max(0, MAX_GUEST_MESSAGES - updatedGuest.messageCount);
     }
 
-    // Resolve or create conversation with strict ownership verification
-    if (conversationId) {
-      const [existingConv] = await db
-        .select()
-        .from(conversations)
-        .where(
-          user
-            ? and(eq(conversations.id, conversationId), eq(conversations.userId, user.id))
-            : and(
-                eq(conversations.id, conversationId),
-                eq(conversations.guestSessionId, guestSessionId!)
-              )
-        )
-        .limit(1);
-
-      if (!existingConv) {
-        return NextResponse.json({ error: "Conversation not found." }, { status: 404 });
-      }
-    } else {
+    // Create conversation if new
+    if (!conversationId) {
       const title = message.slice(0, 50);
       const [createdConv] = await db
         .insert(conversations)
@@ -113,12 +133,12 @@ export async function POST(req: Request) {
       conversationId = createdConv.id;
     }
 
-    // Load LATEST 12 messages (ordered chronologically for Gemini)
+    // Load LATEST 12 messages with deterministic tie-breaker (F-001)
     const recentMessages = await db
       .select()
       .from(messages)
       .where(eq(messages.conversationId, conversationId))
-      .orderBy(desc(messages.createdAt))
+      .orderBy(desc(messages.createdAt), desc(messages.id))
       .limit(12);
     const prevMessages = recentMessages.reverse();
 
@@ -179,6 +199,18 @@ export async function POST(req: Request) {
       requestId,
     });
 
+    // Refund guest quota if upstream AI errored so guests aren't penalized for service errors
+    if (guestCharged && guestSessionId && aiOut.errorCode) {
+      const [refunded] = await db
+        .update(guestSessions)
+        .set({ messageCount: sql`GREATEST(0, ${guestSessions.messageCount} - 1)` })
+        .where(eq(guestSessions.id, guestSessionId))
+        .returning();
+      if (refunded) {
+        guestRemaining = Math.max(0, MAX_GUEST_MESSAGES - refunded.messageCount);
+      }
+    }
+
     // Save assistant message
     const [savedAssistantMsg] = await db
       .insert(messages)
@@ -195,15 +227,21 @@ export async function POST(req: Request) {
       .set({ updatedAt: new Date() })
       .where(eq(conversations.id, conversationId));
 
-    return NextResponse.json({
-      conversationId,
-      userMessage: savedUserMsg,
-      assistantMessage: savedAssistantMsg,
-      guestRemaining,
-      errorCode: aiOut.errorCode ?? null,
-    });
+    return NextResponse.json(
+      {
+        conversationId,
+        userMessage: savedUserMsg,
+        assistantMessage: savedAssistantMsg,
+        guestRemaining,
+        errorCode: aiOut.errorCode ?? null,
+      },
+      { headers: NO_STORE }
+    );
   } catch (err) {
     logEvent("error", "chat_route_exception", { requestId, error: String(err) });
-    return NextResponse.json({ error: "Failed to process chat request." }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to process chat request." },
+      { status: 500, headers: NO_STORE }
+    );
   }
 }

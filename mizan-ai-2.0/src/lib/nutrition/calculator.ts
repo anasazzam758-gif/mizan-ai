@@ -40,7 +40,10 @@ export function calculateDailyTargets(params: {
   const proteinPerKg = goal === "weight_loss" || goal === "muscle_gain" ? 1.8 : 1.5;
   const dailyProteinTarget = Math.round(Math.min(240, Math.max(60, weightKg * proteinPerKg)));
   const dailyFatTarget = Math.round((targetCalories * 0.25) / 9);
-  const remainingCarbsKcal = Math.max(0, targetCalories - dailyProteinTarget * 4 - dailyFatTarget * 9);
+  const remainingCarbsKcal = Math.max(
+    0,
+    targetCalories - dailyProteinTarget * 4 - dailyFatTarget * 9
+  );
   const dailyCarbsTarget = Math.round(remainingCarbsKcal / 4);
 
   return {
@@ -64,14 +67,15 @@ export function scaleNutrients(
   grams: number
 ) {
   const factor = Math.max(0, grams) / 100;
+  const round1 = (v: number) => Math.round((v + 1e-9) * 10) / 10;
   return {
-    calories: Math.round(per100g.calories * factor),
-    protein: Math.round(per100g.protein * factor * 10) / 10,
-    carbs: Math.round(per100g.carbs * factor * 10) / 10,
-    fat: Math.round(per100g.fat * factor * 10) / 10,
+    calories: Math.round(per100g.calories * factor + 1e-9),
+    protein: round1(per100g.protein * factor),
+    carbs: round1(per100g.carbs * factor),
+    fat: round1(per100g.fat * factor),
     fiber:
       per100g.fiber !== null && per100g.fiber !== undefined
-        ? Math.round(per100g.fiber * factor * 10) / 10
+        ? round1(per100g.fiber * factor)
         : null,
   };
 }
@@ -90,6 +94,8 @@ export interface ActivityEstimate {
   intensity: string;
   durationMinutes: number;
   weightKg: number;
+  source: "estimate";
+  isEstimate: true;
   estimatedCaloriesLow: number;
   estimatedCaloriesHigh: number;
   estimatedCaloriesMid: number;
@@ -97,6 +103,7 @@ export interface ActivityEstimate {
     estimatedMaxHr: number;
     moderateZone: string;
     vigorousZone: string;
+    isGeneralEstimateOnly: true;
   };
   safetyNoteAr: string;
   safetyNoteEn: string;
@@ -108,40 +115,47 @@ export function estimateActivityBurn(params: {
   durationMinutes: number;
   weightKg?: number;
   age?: number;
+  hasMedicalRisk?: boolean;
 }): ActivityEstimate {
   const key = params.activity.toLowerCase();
   const intensity = params.intensity || "moderate";
   const metTable = MET_VALUES[key] || MET_VALUES.walking;
   const met = metTable[intensity] || 3.5;
   const weightKg = params.weightKg && params.weightKg > 25 ? params.weightKg : 75;
-  const hours = Math.max(1, params.durationMinutes) / 60;
+  const durationMinutes = Math.min(1440, Math.max(1, params.durationMinutes));
+  const hours = durationMinutes / 60;
 
   const mid = Math.round(met * weightKg * hours);
   const low = Math.round(mid * 0.85);
   const high = Math.round(mid * 1.15);
 
+  // Only provide general population HR reference for healthy adults (18-65) without medical risk flags.
+  // Never emit vigorous HR targets for minors, older adults without medical context, or medical-risk queries.
   let heartRateGuidance: ActivityEstimate["heartRateGuidance"];
-  if (params.age && params.age >= 12 && params.age <= 95) {
+  if (!params.hasMedicalRisk && params.age && params.age >= 18 && params.age <= 65) {
     const maxHr = 220 - params.age;
     heartRateGuidance = {
       estimatedMaxHr: maxHr,
       moderateZone: `${Math.round(maxHr * 0.5)}–${Math.round(maxHr * 0.7)} bpm`,
       vigorousZone: `${Math.round(maxHr * 0.7)}–${Math.round(maxHr * 0.85)} bpm`,
+      isGeneralEstimateOnly: true,
     };
   }
 
   return {
     activity: params.activity,
     intensity,
-    durationMinutes: params.durationMinutes,
+    durationMinutes,
     weightKg,
+    source: "estimate",
+    isEstimate: true,
     estimatedCaloriesLow: low,
     estimatedCaloriesHigh: high,
     estimatedCaloriesMid: mid,
     heartRateGuidance,
     safetyNoteAr:
-      "هذه الأرقام تقديرية (±15%) وتختلف حسب لياقتك وسرعتك. توقف فوراً واستشر طبيباً عند الشعور بألم في الصدر أو دوخة أو ضيق نفس غير معتاد.",
+      "هذه الأرقام تقديرية (±15%) وليست وصفة طبية شخصية، وتختلف حسب لياقتك وسرعتك وحالتك الصحية. توقف فوراً واستشر طبيباً عند الشعور بألم في الصدر أو دوخة أو ضيق نفس غير معتاد.",
     safetyNoteEn:
-      "These values are estimates (±15%) and vary with pace and fitness. Stop and consult a doctor if you feel chest pain, dizziness, or unusual shortness of breath.",
+      "These values are general MET estimates (±15%), not a medically personalized prescription, and vary with pace, fitness, and health history. Stop and consult a doctor if you feel chest pain, dizziness, or unusual shortness of breath.",
   };
 }

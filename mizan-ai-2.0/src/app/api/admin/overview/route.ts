@@ -3,32 +3,53 @@ import { db, sql as neonSql } from "@/db";
 import { users, meals, conversations } from "@/db/schema";
 import { count } from "drizzle-orm";
 import { getCurrentUser, isAdminRole } from "@/lib/auth/session";
+import { checkRateLimitDistributed } from "@/lib/security/rate-limit";
+
+const NO_STORE = { "Cache-Control": "no-store, private" };
 
 export async function GET() {
   const user = await getCurrentUser();
-  if (!user || !isAdminRole(user.role)) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
+  }
+  if (!isAdminRole(user.role)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403, headers: NO_STORE });
   }
 
-  const [uCount] = await db.select({ count: count() }).from(users);
-  const [mCount] = await db.select({ count: count() }).from(meals);
-  const [cCount] = await db.select({ count: count() }).from(conversations);
+  const rl = await checkRateLimitDistributed(`admin:overview:u:${user.id}`, 30, 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Rate limit exceeded." },
+      { status: 429, headers: { ...NO_STORE, "Retry-After": String(rl.retryAfterSec) } }
+    );
+  }
 
-  let foodsCount = 0;
   try {
-    const fRows = (await neonSql`SELECT COUNT(*)::int AS count FROM foods`) as {
-      count: number;
-    }[];
-    foodsCount = Number(fRows[0]?.count || 0);
-  } catch {
-    foodsCount = 0;
-  }
+    const [uCount] = await db.select({ count: count() }).from(users);
+    const [mCount] = await db.select({ count: count() }).from(meals);
+    const [cCount] = await db.select({ count: count() }).from(conversations);
 
-  return NextResponse.json({
-    usersCount: uCount?.count ?? 0,
-    mealsCount: mCount?.count ?? 0,
-    conversationsCount: cCount?.count ?? 0,
-    foodsCount,
-    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
-  });
+    let foodsCount = 0;
+    try {
+      const fRows = (await neonSql`SELECT COUNT(*)::int AS count FROM foods`) as {
+        count: number;
+      }[];
+      foodsCount = Number(fRows[0]?.count || 0);
+    } catch {
+      foodsCount = 0;
+    }
+
+    return NextResponse.json(
+      {
+        usersCount: uCount?.count ?? 0,
+        mealsCount: mCount?.count ?? 0,
+        conversationsCount: cCount?.count ?? 0,
+        foodsCount,
+        geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      },
+      { headers: NO_STORE }
+    );
+  } catch {
+    return NextResponse.json({ error: "Failed to load admin overview." }, { status: 500, headers: NO_STORE });
+  }
 }

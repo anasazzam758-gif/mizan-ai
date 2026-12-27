@@ -45,6 +45,7 @@ export function ChatWorkspace() {
   const [guestRemaining, setGuestRemaining] = useState<number | null>(3);
   const [showAuthGate, setShowAuthGate] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -54,16 +55,24 @@ export function ChatWorkspace() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   async function refreshDashboard() {
-    const today = new Date().toISOString().slice(0, 10);
-    const res = await fetch(`/api/dashboard?date=${today}`);
-    if (res.ok) setDashboard(await res.json());
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const res = await fetch(`/api/dashboard?date=${today}`);
+      if (res.ok) setDashboard(await res.json());
+    } catch {
+      // ignore transient network fetch errors on passive refresh
+    }
   }
 
   async function refreshConversations() {
-    const res = await fetch("/api/conversations");
-    if (res.ok) {
-      const data = await res.json();
-      setConversations(data.conversations || []);
+    try {
+      const res = await fetch("/api/conversations");
+      if (res.ok) {
+        const data = await res.json();
+        setConversations(data.conversations || []);
+      }
+    } catch {
+      // ignore
     }
   }
 
@@ -83,40 +92,91 @@ export function ChatWorkspace() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
 
+  useEffect(() => {
+    if (!showAuthGate) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowAuthGate(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showAuthGate]);
+
   async function loadConversation(id: string) {
-    const res = await fetch(`/api/conversations/${id}`);
-    if (res.ok) {
-      const data = await res.json();
-      setActiveConvId(id);
-      setMessages(data.messages || []);
+    try {
+      const res = await fetch(`/api/conversations/${id}`);
+      if (res.ok) {
+        const data = await res.json();
+        setActiveConvId(id);
+        setMessages(data.messages || []);
+      }
+    } catch {
+      setActionError(isRtl ? "تعذر تحميل المحادثة." : "Failed to load conversation.");
     }
   }
 
   async function deleteConversation(id: string) {
-    const res = await fetch(`/api/conversations/${id}`, { method: "DELETE" });
-    if (res.ok) {
-      setConversations((prev) => prev.filter((c) => c.id !== id));
-      if (activeConvId === id) {
-        setActiveConvId(null);
-        setMessages([]);
+    try {
+      const res = await fetch(`/api/conversations/${id}`, { method: "DELETE" });
+      if (res.ok) {
+        setConversations((prev) => prev.filter((c) => c.id !== id));
+        if (activeConvId === id) {
+          setActiveConvId(null);
+          setMessages([]);
+        }
       }
+    } catch {
+      setActionError(isRtl ? "تعذر حذف المحادثة." : "Failed to delete conversation.");
     }
   }
 
   async function handleDeleteMeal(id: string) {
-    const res = await fetch(`/api/meals/${id}`, { method: "DELETE" });
-    if (res.ok) refreshDashboard();
+    try {
+      const res = await fetch(`/api/meals/${id}`, { method: "DELETE" });
+      if (res.ok) refreshDashboard();
+    } catch {
+      setActionError(isRtl ? "تعذر حذف الوجبة." : "Failed to delete meal.");
+    }
+  }
+
+  async function handleEditMeal(
+    id: string,
+    patch: { name?: string; calories?: number; quantityGrams?: number }
+  ) {
+    try {
+      const res = await fetch(`/api/meals/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok) {
+        await refreshDashboard();
+      } else {
+        setActionError(isRtl ? "تعذر تعديل الوجبة." : "Failed to update meal.");
+      }
+    } catch {
+      setActionError(isRtl ? "تعذر تعديل الوجبة." : "Failed to update meal.");
+    }
   }
 
   async function handleLogout() {
-  try {
-    await fetch("/api/auth/sign-out", { method: "POST" });
-  } catch (err) {
-    console.error("Logout failed:", err);
-  } finally {
-    window.location.href = "/sign-in";
+    setActionError(null);
+    try {
+      const res = await fetch("/api/auth/sign-out", { method: "POST" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setActionError(
+          data.error ||
+            (isRtl ? "تعذر تسجيل الخروج حالياً، يرجى المحاولة مجدداً." : "Sign out failed. Please try again.")
+        );
+        return;
+      }
+      window.location.href = "/sign-in";
+    } catch {
+      setActionError(
+        isRtl ? "تعذر الاتصال بالخادم لتسجيل الخروج." : "Network error while signing out. Please retry."
+      );
+    }
   }
-}
 
   async function sendMessage(textOverride?: string) {
     const text = (textOverride ?? input).trim();
@@ -124,6 +184,7 @@ export function ChatWorkspace() {
 
     const tempId = `temp_${Date.now()}`;
     setInput("");
+    setActionError(null);
     setMessages((prev) => [...prev, { id: tempId, role: "user", content: text }]);
     setSending(true);
 
@@ -252,25 +313,29 @@ export function ChatWorkspace() {
       )}
 
       {/* Center Conversation Area */}
-      <div className="flex flex-1 flex-col min-w-0 h-full">
+      <main className="flex flex-1 flex-col min-w-0 h-full">
         {/* Top Bar */}
         <header className="flex h-14 shrink-0 items-center justify-between border-b border-border-warm bg-white px-4">
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={() => setLeftOpen((v) => !v)}
-              className="hidden md:flex rounded-lg p-1.5 text-dark-green/70 hover:bg-off-white cursor-pointer"
-              title="Toggle Sidebar"
+              className="hidden md:flex rounded-lg p-1.5 text-dark-green/80 hover:bg-off-white cursor-pointer"
+              aria-label={isRtl ? "إظهار أو إخفاء القائمة الجانبية" : "Toggle sidebar"}
+              title={isRtl ? "القائمة الجانبية" : "Toggle Sidebar"}
             >
-              <PanelLeft className="h-4 w-4" />
+              <PanelLeft className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
+              type="button"
               onClick={() => setMobileLeft(true)}
-              className="md:hidden rounded-lg p-1.5 text-dark-green/70 hover:bg-off-white"
+              aria-label={isRtl ? "فتح القائمة الجانبية" : "Open sidebar"}
+              className="md:hidden rounded-lg p-1.5 text-dark-green/80 hover:bg-off-white cursor-pointer"
             >
-              <PanelLeft className="h-5 w-5" />
+              <PanelLeft className="h-5 w-5" aria-hidden="true" />
             </button>
             <span className="text-sm font-extrabold text-dark-green flex items-center gap-1.5">
-              <Sparkles className="h-4 w-4 text-accent-orange" />
+              <Sparkles className="h-4 w-4 text-accent-orange" aria-hidden="true" />
               {isRtl ? "ميزان AI" : "Mizan AI"}
             </span>
           </div>
@@ -278,8 +343,9 @@ export function ChatWorkspace() {
           <div className="flex items-center gap-2">
             {!user && guestRemaining !== null && (
               <button
+                type="button"
                 onClick={() => setShowAuthGate(true)}
-                className="rounded-full border border-accent-orange/30 bg-accent-orange/10 px-3 py-1 text-[11px] font-bold text-accent-orange cursor-pointer"
+                className="rounded-full border border-accent-orange/30 bg-accent-orange/10 px-3 py-1 text-xs font-bold text-accent-orange-hover cursor-pointer"
               >
                 {isRtl
                   ? `تجربة مجانية: متبقي ${guestRemaining} أسئلة`
@@ -287,20 +353,40 @@ export function ChatWorkspace() {
               </button>
             )}
             <button
+              type="button"
               onClick={() => setRightOpen((v) => !v)}
-              className="hidden lg:flex rounded-lg p-1.5 text-dark-green/70 hover:bg-off-white cursor-pointer"
-              title="Toggle Nutrition Panel"
+              className="hidden lg:flex rounded-lg p-1.5 text-dark-green/80 hover:bg-off-white cursor-pointer"
+              aria-label={isRtl ? "إظهار أو إخفاء لوحة التغذية" : "Toggle nutrition panel"}
+              title={isRtl ? "لوحة التغذية" : "Toggle Nutrition Panel"}
             >
-              <PanelRight className="h-4 w-4" />
+              <PanelRight className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
+              type="button"
               onClick={() => setMobileRight(true)}
-              className="lg:hidden rounded-lg border border-border-warm bg-off-white px-2.5 py-1 text-xs font-bold text-primary-green"
+              aria-label={isRtl ? "فتح ملخص السعرات اليومي" : "Open daily nutrition summary"}
+              className="lg:hidden rounded-lg border border-border-warm bg-off-white px-2.5 py-1 text-xs font-bold text-primary-green cursor-pointer"
             >
               {dashboard.consumed.calories} kcal
             </button>
           </div>
         </header>
+
+        {actionError && (
+          <div
+            role="alert"
+            className="mx-4 mt-2 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-800"
+          >
+            <span>{actionError}</span>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="ms-3 underline cursor-pointer"
+            >
+              {isRtl ? "إغلاق" : "Dismiss"}
+            </button>
+          </div>
+        )}
 
         {/* Messages / Welcome Area */}
         <div className="flex-1 overflow-y-auto px-4 py-6">
@@ -317,10 +403,10 @@ export function ChatWorkspace() {
                 <div className="space-y-2">
                   <h1 className="text-2xl sm:text-3xl font-extrabold text-dark-green">
                     {isRtl
-                      ? `أهلاً بك في ميزان${user ? ` يا ${user.name}` : ""}! 👋`
-                      : `Welcome to Mizan${user ? `, ${user.name}` : ""}! 👋`}
+                      ? `أهلاً بك في ميزان${user ? ` يا ${user.name}` : ""}!`
+                      : `Welcome to Mizan${user ? `, ${user.name}` : ""}!`}
                   </h1>
-                  <p className="mx-auto max-w-lg text-sm text-dark-green/70 leading-relaxed">
+                  <p className="mx-auto max-w-lg text-sm text-dark-green/80 leading-relaxed">
                     {isRtl
                       ? "أنا مساعدك الغذائي الذكي. اسألني عن أي طعام، سجّل وجباتك بسهولة، أو احسب احتياجك اليومي بدقة."
                       : "I'm your intelligent nutrition coach. Ask about any food, log meals with one click, or build your personalized daily plan."}
@@ -331,6 +417,7 @@ export function ChatWorkspace() {
                   {quickPrompts.map((p, idx) => (
                     <button
                       key={idx}
+                      type="button"
                       onClick={() => sendMessage(p)}
                       className="rounded-2xl border border-border-warm bg-off-white p-3.5 text-xs font-semibold text-dark-green hover:border-primary-green/50 hover:bg-white transition cursor-pointer"
                     >
@@ -340,7 +427,7 @@ export function ChatWorkspace() {
                 </div>
               </motion.div>
             ) : (
-              <div className="space-y-5">
+              <div className="space-y-5" aria-live="polite">
                 <AnimatePresence initial={false}>
                   {messages.map((m) => (
                     <motion.div
@@ -372,17 +459,18 @@ export function ChatWorkspace() {
                         {m.role === "assistant" && (
                           <div className="mt-2 flex items-center gap-2 pt-1 border-t border-border-warm/60">
                             <button
+                              type="button"
                               onClick={() => {
-                                navigator.clipboard.writeText(m.content);
+                                navigator.clipboard?.writeText(m.content);
                                 setCopiedId(m.id);
                                 setTimeout(() => setCopiedId(null), 1500);
                               }}
-                              className="inline-flex items-center gap-1 text-[11px] text-dark-green/50 hover:text-primary-green cursor-pointer"
+                              className="inline-flex items-center gap-1 text-xs text-dark-green/75 hover:text-primary-green cursor-pointer"
                             >
                               {copiedId === m.id ? (
-                                <Check className="h-3 w-3" />
+                                <Check className="h-3 w-3" aria-hidden="true" />
                               ) : (
-                                <Copy className="h-3 w-3" />
+                                <Copy className="h-3 w-3" aria-hidden="true" />
                               )}
                               {isRtl ? "نسخ" : "Copy"}
                             </button>
@@ -394,7 +482,7 @@ export function ChatWorkspace() {
                 </AnimatePresence>
 
                 {sending && (
-                  <div className="flex justify-start">
+                  <div className="flex justify-start" role="status">
                     <div className="rounded-2xl border border-border-warm bg-off-white px-4 py-3 text-xs font-semibold text-primary-green animate-pulse">
                       {isRtl ? "ميزان يحلّل المعلومات الغذائية..." : "Mizan is analyzing nutrition data..."}
                     </div>
@@ -417,6 +505,7 @@ export function ChatWorkspace() {
           >
             <textarea
               rows={1}
+              aria-label={isRtl ? "رسالتك إلى مساعد ميزان" : "Message to Mizan AI"}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
@@ -427,22 +516,22 @@ export function ChatWorkspace() {
               }}
               placeholder={
                 isRtl
-                  ? "اكتب وجبتك أو سؤالك الغذائي هنا... (مثلاً: أكلت 150 غرام طاووق)"
-                  : "Ask about a food or log a meal... (e.g., I ate 150g grilled chicken)"
+                  ? "اكتب وجبتك أو سؤالك الغذائي..."
+                  : "Ask about a food or log a meal..."
               }
-              className="max-h-32 flex-1 resize-none bg-transparent px-2.5 py-2 text-sm text-dark-green outline-none placeholder:text-dark-green/45"
+              className="max-h-32 min-h-[40px] flex-1 resize-none bg-transparent px-2.5 py-2 text-sm leading-6 text-dark-green outline-none placeholder:text-dark-green/65"
             />
             <button
               type="submit"
               disabled={sending || !input.trim()}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-orange text-white hover:bg-accent-orange-hover disabled:opacity-40 transition cursor-pointer"
-              aria-label="Send"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-orange text-white hover:bg-accent-orange-hover disabled:opacity-45 transition cursor-pointer"
+              aria-label={isRtl ? "إرسال الرسالة" : "Send message"}
             >
-              <Send className="h-4 w-4" />
+              <Send className="h-4 w-4" aria-hidden="true" />
             </button>
           </form>
         </div>
-      </div>
+      </main>
 
       {/* Desktop Right Contextual Panel */}
       {rightOpen && (
@@ -451,6 +540,7 @@ export function ChatWorkspace() {
             data={dashboard}
             isRtl={isRtl}
             onDeleteMeal={handleDeleteMeal}
+            onEditMeal={handleEditMeal}
           />
         </div>
       )}
@@ -464,6 +554,7 @@ export function ChatWorkspace() {
               data={dashboard}
               isRtl={isRtl}
               onDeleteMeal={handleDeleteMeal}
+              onEditMeal={handleEditMeal}
               onCloseMobile={() => setMobileRight(false)}
             />
           </div>
@@ -472,15 +563,20 @@ export function ChatWorkspace() {
 
       {/* Guest-to-Auth Preservation Modal */}
       {showAuthGate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="auth-gate-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+        >
           <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-xl space-y-4 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-orange/15 text-accent-orange">
-              <Lock className="h-6 w-6" />
+              <Lock className="h-6 w-6" aria-hidden="true" />
             </div>
-            <h3 className="text-xl font-extrabold text-dark-green">
+            <h2 id="auth-gate-title" className="text-xl font-extrabold text-dark-green">
               {isRtl ? "أكمل رحلتك واحفظ محادثتك!" : "Save your conversation & continue!"}
-            </h3>
-            <p className="text-sm text-dark-green/75 leading-relaxed">
+            </h2>
+            <p className="text-sm text-dark-green/80 leading-relaxed">
               {isRtl
                 ? "أنشئ حساباً مجانياً خلال ثوانٍ لنقل محادثتك الحالية معك، تسجيل وجباتك اليومية، وحساب أهدافك بدقة."
                 : "Create a free account in seconds. Your current guest conversation will transfer automatically with your account."}
@@ -498,9 +594,16 @@ export function ChatWorkspace() {
               >
                 {isRtl ? "إنشاء حساب بالإيميل" : "Create Account with Email"}
               </Link>
+              <Link
+                href="/sign-in"
+                className="text-xs font-bold text-primary-green hover:underline pt-1"
+              >
+                {isRtl ? "لدي حساب بالفعل — تسجيل الدخول" : "Already have an account? Sign In"}
+              </Link>
               <button
+                type="button"
                 onClick={() => setShowAuthGate(false)}
-                className="text-xs font-semibold text-dark-green/60 hover:underline pt-1 cursor-pointer"
+                className="text-xs font-semibold text-dark-green/75 hover:underline pt-1 cursor-pointer"
               >
                 {isRtl ? "إغلاق" : "Dismiss"}
               </button>
