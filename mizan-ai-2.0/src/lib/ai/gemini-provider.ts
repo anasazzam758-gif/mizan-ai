@@ -12,7 +12,7 @@ export interface GeminiResponse {
   errorCode?: "MISSING_KEY" | "INVALID_KEY" | "QUOTA_EXCEEDED" | "TIMEOUT" | "UPSTREAM_ERROR";
 }
 
-const FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
+const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
 
 export async function callGemini(params: {
   systemInstruction: string;
@@ -26,7 +26,7 @@ export async function callGemini(params: {
     return { ok: false, errorCode: "MISSING_KEY" };
   }
 
-  const preferredModel = getEnvClean("GEMINI_MODEL") || "gemini-2.5-flash";
+  const preferredModel = getEnvClean("GEMINI_MODEL") || "gemini-3.5-flash-lite";
   const modelsToTry = [preferredModel, ...FALLBACK_MODELS.filter((m) => m !== preferredModel)];
 
   const contents: GeminiMessage[] = [

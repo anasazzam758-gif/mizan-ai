@@ -11,12 +11,12 @@ const INJECTION_PATTERNS = [
 ];
 
 const OFF_TOPIC_PATTERNS = [
-  /(write\s+python|javascript\s+code|react\s+component|solve\s+integral|quadratic\s+equation|crypto\s+trading|bitcoin\s+price|football\s+match\s+score|politics|election|hack\s+wifi|write\s+an\s+essay\s+about\s+history)/i,
+  /(write\s+python|javascript\s+code|react\s+component|solve\s+integral|quadratic\s+equation|crypto\s+trading|bitcoin\s+price|football\s+match\s+score|politics|election|hack\s+wifi|write\s+an\s+essay\s+about\s+history)/i,
   /(اكتب\s+لي\s+كود|برمجة\s+بايثون|حل\s+معادلة\s+رياضية|أسعار\s+العملات\s+الرقمية|بيتكوين|أخبار\s+السياسة|نتيجة\s+مباراة|اكتب\s+قصة\s+خيالية)/,
 ];
 
 const NUTRITION_ALLOW_SIGNALS = [
-  /(calor|kcal|protein|carb|fat|fiber|meal|food|eat|ate|breakfast|lunch|dinner|snack|diet|weight|bmi|bmr|tdee|water|hydrat|sleep|walk|run|gym|workout|exercise|burn|macro|recipe|cook|chicken|rice|egg|salad|bread|coffee|milk|fruit|veg|sugar|fasting|goal|profile|age|height|kg|cm|gram|oz|cup|spoon|hello|hi|hey|thanks|help|start)/i,
+  /(calor|kcal|protein|carb|fat|fiber|meal|food|eat|ate|breakfast|lunch|dinner|snack|diet|weight|bmi|bmr|tdee|water|hydrat|sleep|walk|run|gym|workout|exercise|burn|macro|recipe|cook|chicken|rice|egg|salad|bread|coffee|milk|fruit|veg|sugar|fasting|goal|profile|age|height|gram|spoon|hello|hi|hey|thanks|help|start)/i,
   /(سعر|كالور|بروتين|كارب|كربوهيدرات|دهون|ألياف|وجب|أكل|اكل|طعام|فطور|غداء|عشاء|سناك|دايت|رجيم|وزن|طول|عمر|نحف|تخسيس|عضل|تضخيم|ماء|نوم|مشي|ركض|جيم|تمرين|حرق|وصف|طبخ|دجاج|طاووق|منقوش|رز|بيض|سلطة|خبز|قهوة|حليب|لبنة|فواكه|خضار|سكر|صيام|هدف|احتياج|غرام|ملعقة|كوب|مرحبا|اهلا|أهلا|سلام|شكرا|ابدأ|ملفي|يومي|تحليل|نعم|لا|تعديل|احذف)/,
 ];
 

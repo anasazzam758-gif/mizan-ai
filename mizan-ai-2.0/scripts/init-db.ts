@@ -1,4 +1,5 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+dotenv.config({ path: ".env.local" });
 import { neon } from "@neondatabase/serverless";
 
 async function main() {
@@ -105,6 +106,17 @@ async function main() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `;
+
+  // Safe column upgrades for pre-existing tables (no data loss)
+  await sql`ALTER TABLE mizan_meals ADD COLUMN IF NOT EXISTS meal_type TEXT NOT NULL DEFAULT 'lunch';`;
+  await sql`ALTER TABLE mizan_meals ADD COLUMN IF NOT EXISTS quantity_grams REAL NOT NULL DEFAULT 100;`;
+  await sql`ALTER TABLE mizan_meals ADD COLUMN IF NOT EXISTS fiber REAL;`;
+  await sql`ALTER TABLE mizan_meals ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'verified_db';`;
+  await sql`ALTER TABLE mizan_meals ADD COLUMN IF NOT EXISTS idempotency_key TEXT UNIQUE;`;
+  await sql`ALTER TABLE mizan_meals ADD COLUMN IF NOT EXISTS logged_date TEXT NOT NULL DEFAULT CURRENT_DATE::text;`;
+  await sql`ALTER TABLE mizan_conversations ADD COLUMN IF NOT EXISTS guest_session_id UUID;`;
+  await sql`ALTER TABLE mizan_messages ADD COLUMN IF NOT EXISTS structured_card JSONB;`;
+  await sql`ALTER TABLE mizan_messages ADD COLUMN IF NOT EXISTS feedback TEXT;`;
 
   await sql`CREATE INDEX IF NOT EXISTS mizan_sessions_user_idx ON mizan_sessions(user_id);`;
   await sql`CREATE INDEX IF NOT EXISTS mizan_conv_user_idx ON mizan_conversations(user_id);`;

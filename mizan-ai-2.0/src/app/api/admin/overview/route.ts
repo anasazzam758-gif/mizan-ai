@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { db, sql } from "@/db";
+import { db, sql as neonSql } from "@/db";
 import { users, meals, conversations } from "@/db/schema";
+import { count } from "drizzle-orm";
 import { getCurrentUser, isAdminRole } from "@/lib/auth/session";
 
 export async function GET() {
@@ -9,13 +10,15 @@ export async function GET() {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const [uCount] = await db.select({ count: sql<number>`COUNT(*)::int` }).from(users);
-  const [mCount] = await db.select({ count: sql<number>`COUNT(*)::int` }).from(meals);
-  const [cCount] = await db.select({ count: sql<number>`COUNT(*)::int` }).from(conversations);
+  const [uCount] = await db.select({ count: count() }).from(users);
+  const [mCount] = await db.select({ count: count() }).from(meals);
+  const [cCount] = await db.select({ count: count() }).from(conversations);
 
   let foodsCount = 0;
   try {
-    const fRows = (await sql`SELECT COUNT(*)::int AS count FROM foods`) as { count: number }[];
+    const fRows = (await neonSql`SELECT COUNT(*)::int AS count FROM foods`) as {
+      count: number;
+    }[];
     foodsCount = Number(fRows[0]?.count || 0);
   } catch {
     foodsCount = 0;
