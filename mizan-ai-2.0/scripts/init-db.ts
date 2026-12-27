@@ -123,6 +123,11 @@ async function main() {
   await sql`CREATE INDEX IF NOT EXISTS mizan_conv_guest_idx ON mizan_conversations(guest_session_id);`;
   await sql`CREATE INDEX IF NOT EXISTS mizan_msg_conv_idx ON mizan_messages(conversation_id);`;
   await sql`CREATE INDEX IF NOT EXISTS mizan_meals_user_date_idx ON mizan_meals(user_id, logged_date);`;
+  
+  await sql`ALTER TABLE mizan_users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();`;
+  await sql`ALTER TABLE mizan_users ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();`;
+  await sql`ALTER TABLE mizan_users ADD COLUMN IF NOT EXISTS google_id TEXT;`;
+  await sql`ALTER TABLE mizan_sessions ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();`;
 
   console.log("All Mizan AI 2.0 tables are ready (existing foods table untouched).");
 }
