@@ -328,9 +328,9 @@ Return a single JSON object with this exact shape:
 }
 
 CARD SCHEMAS:
-1) If user says they ate a meal or wants to log food -> type: "meal_confirmation", data:
+1) If user says they ATE, DRANK, or HAD any food/beverage (e.g. "أكلت", "شربت حليب", "فطرت", "تغديت", "تعشيت", "تناولت", "I ate", "I drank", "I had") or wants to log food -> ALWAYS return type: "meal_confirmation" (NEVER "food_info" or null!), and ask warmly in reply if they'd like to confirm adding it to today's meals, data:
    { "name": "string", "mealType": "breakfast|lunch|dinner|snack", "quantityGrams": number, "calories": number, "protein": number, "carbs": number, "fat": number, "source": "verified_db|estimate", "matchedFoodId": "string|null" }
-2) If user asks about nutrition facts of a food -> type: "food_info", data:
+2) If user only asks a general question about nutrition facts of a food (without saying they ate/drank it) -> type: "food_info", data:
    { "name": "string", "quantityGrams": number, "calories": number, "protein": number, "carbs": number, "fat": number, "source": "verified_db|estimate", "matchedFoodId": "string|null" }
 3) If user asks about calories burned walking/running/cycling/swimming/strength -> type: "activity_estimate", data:
    { "activity": "walking|running|cycling|swimming|strength|football", "intensity": "low|moderate|high", "durationMinutes": number }
@@ -412,12 +412,51 @@ CARD SCHEMAS:
     }
 
     let reply = validated.data.reply;
-    const card: StructuredCard | null = validated.data.card
+    let card: StructuredCard | null = validated.data.card
       ? {
           type: validated.data.card.type,
           data: validated.data.card.data as Record<string, unknown>,
         }
       : null;
+
+    // Guarantee a meal_confirmation card with Confirm button whenever the user reports eating/drinking
+    const consumedIntent =
+      /(أكلت|اكلت|شربت|تناولت|فطرت|تغديت|تعشيت|تغدّيت|تعشّيت|أخذت|اخذت|akalt|akalit|shrebt|shribt|\bi\s+(ate|drank|had|consumed)\b|\bjust\s+(ate|drank|had)\b)/i.test(
+        ctx.userMessage
+      );
+
+    if (consumedIntent && card?.type === "food_info" && card.data) {
+      card = {
+        type: "meal_confirmation",
+        data: { mealType: "snack", ...card.data },
+      };
+    } else if (consumedIntent && !card && uniqueFoods.length > 0) {
+      const top = uniqueFoods.find((f) => f.hasNutritionData && f.calories !== null);
+      if (top && top.calories !== null) {
+        const defaultGrams = top.servingSizeGrams || 100;
+        const scaled = scaleNutrients(
+          {
+            calories: top.calories,
+            protein: top.protein ?? 0,
+            carbs: top.carbs ?? 0,
+            fat: top.fat ?? 0,
+            fiber: top.fiber,
+          },
+          defaultGrams
+        );
+        card = {
+          type: "meal_confirmation",
+          data: {
+            name: replyLang === "ar" ? top.nameAr || top.name : top.name,
+            mealType: "snack",
+            quantityGrams: defaultGrams,
+            ...scaled,
+            source: top.isEstimated ? "estimate" : "verified_db",
+            matchedFoodId: top.id,
+          },
+        };
+      }
+    }
 
     if ((card?.type === "meal_confirmation" || card?.type === "food_info") && card.data) {
       const matchedId = card.data.matchedFoodId ? String(card.data.matchedFoodId) : null;

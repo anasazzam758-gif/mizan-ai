@@ -557,4 +557,85 @@ describe("Phase 8 — AI Orchestrator Sports & Activity Integration & Prompt Gua
     expect(capturedSystemPrompt).toContain('"currentStreak":4');
     expect(capturedSystemPrompt).toContain("NEVER claim an activity was completed");
   });
+
+  it("guarantees a meal_confirmation card when user says 'شربت حليب' even if Gemini returns food_info or null", async () => {
+    const milkFood: FoodRecord = {
+      id: "milk-whole",
+      name: "Whole Milk",
+      nameAr: "حليب كامل الدسم",
+      calories: 61,
+      protein: 3.2,
+      carbs: 4.8,
+      fat: 3.3,
+      fiber: 0,
+      servingSizeGrams: 240,
+      servingUnitEn: "cup",
+      servingUnitAr: "كوب",
+      isEstimated: false,
+      hasNutritionData: true,
+      nutritionDataStatus: "Official DB",
+      confidenceLevel: "HIGH",
+      nutritionCompleteness: "verified",
+    };
+
+    const fromNull = await runNutritionOrchestrator(
+      {
+        userMessage: "أنا شربت حليب",
+        locale: "ar",
+        history: [],
+        profile: null,
+        todayTotals: { calories: 0, protein: 0, carbs: 0, fat: 0, mealCount: 0 },
+        requestId: "test-milk-null",
+      },
+      {
+        searchFoodsFn: async () => [milkFood],
+        callGeminiFn: async () => ({
+          ok: true,
+          text: JSON.stringify({
+            reply: "كوب الحليب الكامل الدسم يحتوي على حوالي 146 سعرة.",
+            card: null,
+          }),
+        }),
+      }
+    );
+
+    expect(fromNull.structuredCard?.type).toBe("meal_confirmation");
+    expect(fromNull.structuredCard?.data?.matchedFoodId).toBe("milk-whole");
+    expect(fromNull.structuredCard?.data?.quantityGrams).toBe(240);
+
+    const fromFoodInfo = await runNutritionOrchestrator(
+      {
+        userMessage: "شربت حليب اليوم",
+        locale: "ar",
+        history: [],
+        profile: null,
+        todayTotals: { calories: 0, protein: 0, carbs: 0, fat: 0, mealCount: 0 },
+        requestId: "test-milk-info",
+      },
+      {
+        searchFoodsFn: async () => [milkFood],
+        callGeminiFn: async () => ({
+          ok: true,
+          text: JSON.stringify({
+            reply: "إليك القيم الغذائية للحليب.",
+            card: {
+              type: "food_info",
+              data: {
+                name: "حليب كامل الدسم",
+                quantityGrams: 240,
+                calories: 146,
+                protein: 7.7,
+                carbs: 11.5,
+                fat: 7.9,
+                source: "verified_db",
+                matchedFoodId: "milk-whole",
+              },
+            },
+          }),
+        }),
+      }
+    );
+
+    expect(fromFoodInfo.structuredCard?.type).toBe("meal_confirmation");
+  });
 });

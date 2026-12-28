@@ -452,6 +452,23 @@ export function ChatWorkspace() {
           </div>
         )}
 
+        {/* Onboarding prompt banner for signed-in users who haven't completed their profile yet */}
+        {user && dashboard.authenticated && dashboard.profileMeta && !dashboard.profileMeta.onboardingCompleted && (
+          <div className="mizan-surface-enter relative z-10 mx-4 mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-accent-orange/35 bg-white/95 px-4 py-2.5 text-xs shadow-xs">
+            <p className="font-bold text-dark-green">
+              {isRtl
+                ? "أكمل بياناتك ورياضتك أولاً ليحسب لك ميزان السعرات والبروتين والكارب والدهون بدقة!"
+                : "Complete your body metrics & sport first so Mizan calculates your exact daily calories & macros!"}
+            </p>
+            <Link
+              href="/profile"
+              className="shrink-0 rounded-xl bg-accent-orange px-3.5 py-1.5 text-xs font-bold text-white hover:bg-accent-orange-hover transition"
+            >
+              {isRtl ? "إكمال بياناتي الآن" : "Complete My Profile"}
+            </Link>
+          </div>
+        )}
+
         {/* Messages / Welcome Area */}
         <div className="relative z-10 flex-1 overflow-y-auto px-4 py-6">
           <div className="mx-auto max-w-3xl">
