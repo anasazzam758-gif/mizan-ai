@@ -1,0 +1,16 @@
+# MIZANA AI 2.0 — Remaining Issues & Pre-Production Checklist
+
+**Date:** 2026-12-28  
+**Staging Blockers Remaining:** **`0`** (Staging migration, RBAC, AI, ESLint, TypeScript, 192 Vitest tests, 36 Playwright E2E/a11y tests, and Next.js build all **PASS**).  
+**Production Release Blockers (Require Explicit Human Authorization):**
+
+| ID | Severity | Category | Description | Required Action |
+|---|---|---|---|---|
+| **REL-001** | High (Prod Gate) | Production DB | Neon Production (`ep-icy-river-bh25nji4-pooler`) was intentionally NOT touched. Before production deploy, verify Production branch snapshot & run read-only baseline check (and idempotent `baseline-existing-db.ts` + `db:migrate` only if needed). | Owner verifies Neon Production snapshot & authorizes production rollout window. |
+| **REL-002** | High (Prod Gate) | Production Env | Verify Vercel production `NEXT_PUBLIC_APP_URL=https://mizan-ai-2-0.vercel.app` (canonical origin only — NO `/api/auth/google/callback` suffix) and verify Google OAuth Console Authorized Redirect URI = `https://mizan-ai-2-0.vercel.app/api/auth/google/callback`. | Owner verifies in Vercel Dashboard & Google Cloud Console. |
+| **REL-003** | Medium | Git & Deployment | Current local commits (`47fe119` + Phase 3–13 fixes/reports) have NOT been committed/pushed to GitHub or deployed to Vercel per strict safety rules. | Owner reviews `git diff`, approves commit & push to GitHub, and triggers Vercel staging/preview deployment. |
+| **REL-004** | Low / Medium | Performance Load Test | `k6` CLI is not installed on this workstation (`perf/k6-load.js` is ready but **NOT RUN**). | Install `k6` or run `perf/k6-load.js` from CI against Staging URL. |
+| **REL-005** | Low | Security Dependencies | `npm audit --omit=dev` shows `0 Critical`, `2 High` requiring major breaking upgrades (`postcss` via `next@16.5.3` and `zod@4.6.7`). Compensating controls verified in [MIZANA_SECURITY_AUDIT.md](file:///c:/Users/Laptop%20Pro/Downloads/mizan-ai-2.0/mizan-ai-2.0/MIZANA_SECURITY_AUDIT.md). | Plan scheduled Next.js 16 + Zod 4 upgrade sprint post-release. |
+| **REL-006** | Low | Schema Hygiene | Minor non-breaking drift: `mizan_meals.calories` is `integer` (no default) in DB vs `real DEFAULT 0` in `src/db/schema.ts`; `mizan_ai_messages` (`5` rows) is now protected by explicit `tablesFilter` in `drizzle.config.ts`. | Optional future cleanup migration `0001_*` after confirming archive policy for `mizan_ai_messages`. |
+| **REL-007** | Info | Scope Boundary | Legacy Mizan 1.0 tables (`community_posts`, `food_budgets`, `notifications`, `audit_logs`, `error_reports`, `challenges`) exist in the shared Neon DB from v1.0 and are preserved untouched; Mizan 2.0 intentionally focuses on AI Nutrition Chat, Food Explorer, Meal Logging, Daily Dashboard, Profile, Auth/RBAC, and Admin Food Management. | No action unless v1.0 feature routes are planned for a future milestone. |
+| **REL-008** | Info | Admin Seed Password | Hardened `scripts/seed-admin.ts` requires `ADMIN_PASSWORD >= 12` chars if ever invoked again (existing `SUPER_ADMIN` works as verified by J10). | Ensure `ADMIN_PASSWORD` is `>= 12` chars before running `npm run db:seed-admin` in any new environment. |

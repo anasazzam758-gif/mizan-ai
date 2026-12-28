@@ -1,8 +1,16 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { meals, userProfiles } from "@/db/schema";
-import { eq, and, desc } from "drizzle-orm";
+import { dailyActivities, dailyActivitySummaries, meals, userProfiles } from "@/db/schema";
+import { eq, and, desc, gte } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth/session";
+import { getOrLoadUserCache } from "@/lib/cache/user-cache";
+import { getDefaultActivityGoalsForSport, type ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
+import {
+  computeStreakStats,
+  getLocalDateString,
+  shiftDateString,
+  type DailySummaryRecord,
+} from "@/lib/activity/activity-engine";
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const NO_STORE = { "Cache-Control": "no-store, private" };
@@ -17,58 +25,149 @@ export async function GET(req: Request) {
       { status: 400, headers: NO_STORE }
     );
   }
-  const date = rawDate || new Date().toISOString().slice(0, 10);
 
   if (!user) {
+    const guestDate = rawDate || new Date().toISOString().slice(0, 10);
     return NextResponse.json(
       {
         authenticated: false,
+        date: guestDate,
         targets: { calories: 2000, protein: 130, carbs: 220, fat: 65 },
         consumed: { calories: 0, protein: 0, carbs: 0, fat: 0 },
+        remaining: { calories: 2000, protein: 130, carbs: 220, fat: 65 },
+        overTarget: { calories: 0, protein: 0, carbs: 0, fat: 0 },
         meals: [],
+        profileMeta: null,
+        activity: null,
       },
       { headers: NO_STORE }
     );
   }
 
   try {
-    const [profile] = await db
-      .select()
-      .from(userProfiles)
-      .where(eq(userProfiles.userId, user.id))
-      .limit(1);
+    const cacheKey = `dashboard:${rawDate || "local_today"}`;
+    const payload = await getOrLoadUserCache(user.id, cacheKey, 10_000, async () => {
+      const [profile] = await db
+        .select()
+        .from(userProfiles)
+        .where(eq(userProfiles.userId, user.id))
+        .limit(1);
 
-    const todayMeals = await db
-      .select()
-      .from(meals)
-      .where(and(eq(meals.userId, user.id), eq(meals.loggedDate, date)))
-      .orderBy(desc(meals.createdAt));
+      const effectiveDate = rawDate || getLocalDateString(profile?.timezone);
+      const historyStart = shiftDateString(effectiveDate, -120);
 
-    const consumed = todayMeals.reduce(
-      (acc, m) => ({
-        calories: acc.calories + Math.round(m.calories),
-        protein: Math.round((acc.protein + m.protein) * 10) / 10,
-        carbs: Math.round((acc.carbs + m.carbs) * 10) / 10,
-        fat: Math.round((acc.fat + m.fat) * 10) / 10,
-      }),
-      { calories: 0, protein: 0, carbs: 0, fat: 0 }
-    );
+      const [todayMeals, todayActivities, summaryRows] = await Promise.all([
+        db
+          .select()
+          .from(meals)
+          .where(and(eq(meals.userId, user.id), eq(meals.loggedDate, effectiveDate)))
+          .orderBy(desc(meals.createdAt)),
+        db
+          .select()
+          .from(dailyActivities)
+          .where(
+            and(
+              eq(dailyActivities.userId, user.id),
+              eq(dailyActivities.activityDate, effectiveDate)
+            )
+          ),
+        db
+          .select()
+          .from(dailyActivitySummaries)
+          .where(
+            and(
+              eq(dailyActivitySummaries.userId, user.id),
+              gte(dailyActivitySummaries.activityDate, historyStart)
+            )
+          ),
+      ]);
 
-    return NextResponse.json(
-      {
+      const targets = {
+        calories: profile?.dailyCalorieTarget ?? 2000,
+        protein: profile?.dailyProteinTarget ?? 130,
+        carbs: profile?.dailyCarbsTarget ?? 220,
+        fat: profile?.dailyFatTarget ?? 65,
+      };
+
+      const consumed = todayMeals.reduce(
+        (acc, m) => ({
+          calories: acc.calories + Math.round(m.calories),
+          protein: Math.round((acc.protein + m.protein) * 10) / 10,
+          carbs: Math.round((acc.carbs + m.carbs) * 10) / 10,
+          fat: Math.round((acc.fat + m.fat) * 10) / 10,
+        }),
+        { calories: 0, protein: 0, carbs: 0, fat: 0 }
+      );
+
+      const round1 = (v: number) => Math.round(v * 10) / 10;
+      const remaining = {
+        calories: Math.max(0, targets.calories - consumed.calories),
+        protein: Math.max(0, round1(targets.protein - consumed.protein)),
+        carbs: Math.max(0, round1(targets.carbs - consumed.carbs)),
+        fat: Math.max(0, round1(targets.fat - consumed.fat)),
+      };
+      const overTarget = {
+        calories: Math.max(0, consumed.calories - targets.calories),
+        protein: Math.max(0, round1(consumed.protein - targets.protein)),
+        carbs: Math.max(0, round1(consumed.carbs - targets.carbs)),
+        fat: Math.max(0, round1(consumed.fat - targets.fat)),
+      };
+
+      const summaries: DailySummaryRecord[] = summaryRows.map((r) => ({
+        activityDate: r.activityDate,
+        completedCategories: Array.isArray(r.completedCategories)
+          ? (r.completedCategories as string[])
+          : [],
+        completedCount: r.completedCount,
+        totalGoals: r.totalGoals,
+        completionPct: r.completionPct,
+        allGoalsCompleted: r.allGoalsCompleted,
+        qualifiesForStreak: r.qualifiesForStreak,
+        isRecoveryDay: r.isRecoveryDay,
+      }));
+      const streak = computeStreakStats(summaries, effectiveDate, 30);
+      const completedCategories = Array.from(new Set(todayActivities.map((a) => a.category)));
+      const completedCount = Math.min(4, completedCategories.length);
+
+      const goals: ActivityGoalConfig[] =
+        profile && Array.isArray(profile.activityGoals) && profile.activityGoals.length === 4
+          ? (profile.activityGoals as ActivityGoalConfig[])
+          : getDefaultActivityGoalsForSport(profile?.primarySport);
+
+      return {
         authenticated: true,
-        targets: {
-          calories: profile?.dailyCalorieTarget ?? 2000,
-          protein: profile?.dailyProteinTarget ?? 130,
-          carbs: profile?.dailyCarbsTarget ?? 220,
-          fat: profile?.dailyFatTarget ?? 65,
-        },
+        date: effectiveDate,
+        targets,
         consumed,
+        remaining,
+        overTarget,
         meals: todayMeals,
-      },
-      { headers: NO_STORE }
-    );
+        profileMeta: {
+          onboardingCompleted: Boolean(profile?.onboardingCompleted),
+          primarySport: profile?.primarySport || "general_fitness",
+          goal: profile?.goal || "maintain",
+          timezone: profile?.timezone || "Asia/Beirut",
+        },
+        activity: {
+          date: effectiveDate,
+          completedCount,
+          totalGoals: 4,
+          completionPct: Math.round((completedCount / 4) * 100),
+          allGoalsCompleted: completedCount >= 4,
+          currentStreak: streak.currentStreak,
+          longestStreak: streak.longestStreak,
+          completedCategories,
+          goals,
+          items: todayActivities,
+        },
+      };
+    });
+
+    return NextResponse.json(payload, { headers: NO_STORE });
   } catch {
-    return NextResponse.json({ error: "Failed to load dashboard." }, { status: 500, headers: NO_STORE });
+    return NextResponse.json(
+      { error: "Failed to load dashboard." },
+      { status: 500, headers: NO_STORE }
+    );
   }
 }

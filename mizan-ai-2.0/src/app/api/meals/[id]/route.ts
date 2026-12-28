@@ -6,6 +6,7 @@ import { eq, and } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth/session";
 import { verifySameOrigin } from "@/lib/security/csrf";
 import { checkRateLimitDistributed } from "@/lib/security/rate-limit";
+import { invalidateUserReadCaches } from "@/lib/cache/user-cache";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_STORE = { "Cache-Control": "no-store, private" };
@@ -91,6 +92,7 @@ export async function PATCH(
     if (!updated) {
       return NextResponse.json({ error: "Meal not found" }, { status: 404, headers: NO_STORE });
     }
+    invalidateUserReadCaches(user.id);
     return NextResponse.json({ meal: updated }, { headers: NO_STORE });
   } catch {
     return NextResponse.json({ error: "Failed to update meal." }, { status: 500, headers: NO_STORE });
@@ -129,6 +131,7 @@ export async function DELETE(
     if (deleted.length === 0) {
       return NextResponse.json({ error: "Meal not found" }, { status: 404, headers: NO_STORE });
     }
+    invalidateUserReadCaches(user.id);
     return NextResponse.json({ ok: true }, { headers: NO_STORE });
   } catch {
     return NextResponse.json({ error: "Failed to delete meal." }, { status: 500, headers: NO_STORE });

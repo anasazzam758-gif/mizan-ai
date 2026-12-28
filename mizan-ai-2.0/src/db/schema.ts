@@ -58,8 +58,16 @@ export const userProfiles = pgTable("mizan_profiles", {
   sex: text("sex"), // male | female | other
   heightCm: real("height_cm"),
   weightKg: real("weight_kg"),
-  goal: text("goal").default("maintain"), // weight_loss | maintain | muscle_gain | healthy_eating
+  targetWeightKg: real("target_weight_kg"),
+  goal: text("goal").default("maintain"), // weight_loss | maintain | muscle_gain | healthy_eating | performance
   activityLevel: text("activity_level").default("moderate"), // sedentary | light | moderate | active | very_active
+  primarySport: text("primary_sport").notNull().default("general_fitness"),
+  secondarySports: jsonb("secondary_sports").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  trainingIntensity: text("training_intensity").notNull().default("moderate"), // low | moderate | high
+  timezone: text("timezone").notNull().default("Asia/Beirut"),
+  activityGoals: jsonb("activity_goals").$type<
+    { category: string; labelEn: string; labelAr: string; targetMinutes: number }[] | null
+  >(),
   exerciseFrequency: integer("exercise_frequency"),
   exerciseType: text("exercise_type"),
   sleepHours: real("sleep_hours"),
@@ -159,4 +167,71 @@ export const rateLimits = pgTable(
     resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
   },
   (table) => [index("mizan_rate_limits_reset_idx").on(table.resetAt)]
+);
+
+export const dailyActivities = pgTable(
+  "mizan_daily_activities",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    activityDate: text("activity_date").notNull(), // YYYY-MM-DD in user's timezone
+    category: text("category").notNull(), // sport_training | strength | cardio | daily_movement
+    activityType: text("activity_type").notNull(),
+    durationMinutes: integer("duration_minutes").notNull().default(30),
+    intensity: text("intensity").notNull().default("moderate"), // low | moderate | high
+    isRecovery: boolean("is_recovery").notNull().default(false),
+    completedAt: timestamp("completed_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("mizan_daily_act_user_date_idx").on(table.userId, table.activityDate),
+    uniqueIndex("mizan_daily_act_user_date_cat_uq").on(
+      table.userId,
+      table.activityDate,
+      table.category
+    ),
+  ]
+);
+
+export const dailyActivitySummaries = pgTable(
+  "mizan_daily_activity_summaries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    activityDate: text("activity_date").notNull(), // YYYY-MM-DD in user's timezone
+    completedCategories: jsonb("completed_categories").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    completedCount: integer("completed_count").notNull().default(0),
+    totalGoals: integer("total_goals").notNull().default(4),
+    completionPct: integer("completion_pct").notNull().default(0),
+    allGoalsCompleted: boolean("all_goals_completed").notNull().default(false),
+    qualifiesForStreak: boolean("qualifies_for_streak").notNull().default(false),
+    isRecoveryDay: boolean("is_recovery_day").notNull().default(false),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("mizan_act_sum_user_date_idx").on(table.userId, table.activityDate),
+    uniqueIndex("mizan_act_sum_user_date_uq").on(table.userId, table.activityDate),
+  ]
+);
+
+export const userAchievements = pgTable(
+  "mizan_user_achievements",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    achievementCode: text("achievement_code").notNull(),
+    titleEn: text("title_en").notNull(),
+    titleAr: text("title_ar").notNull(),
+    unlockedAt: timestamp("unlocked_at", { withTimezone: true }).defaultNow().notNull(),
+    metadata: jsonb("metadata"),
+  },
+  (table) => [
+    index("mizan_ach_user_idx").on(table.userId),
+    uniqueIndex("mizan_ach_user_code_uq").on(table.userId, table.achievementCode),
+  ]
 );

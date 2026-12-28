@@ -37,3 +37,263 @@ body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* ============================================================
+   MIZANA AI Chat — Atmospheric Background & Motion System
+   GPU-friendly (transform/opacity), brand-faithful, WCAG-safe
+   ============================================================ */
+
+.mizan-chat-atmosphere {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(
+    165deg,
+    #ffffff 0%,
+    #f9fcf9 48%,
+    #f6faf7 78%,
+    #fdfaf6 100%
+  );
+}
+
+.mizan-ambient-orb-primary,
+.mizan-ambient-orb-warm {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 9999px;
+  will-change: transform, opacity;
+  z-index: 0;
+}
+
+.mizan-ambient-orb-primary {
+  top: -14%;
+  inset-inline-start: -8%;
+  width: min(68vw, 680px);
+  height: min(68vw, 680px);
+  background: radial-gradient(
+    circle at center,
+    rgba(30, 122, 76, 0.075) 0%,
+    rgba(30, 122, 76, 0.03) 42%,
+    rgba(30, 122, 76, 0) 72%
+  );
+  animation: mizan-orb-drift-a 28s ease-in-out infinite alternate;
+}
+
+.mizan-ambient-orb-warm {
+  bottom: -18%;
+  inset-inline-end: -10%;
+  width: min(62vw, 620px);
+  height: min(62vw, 620px);
+  background: radial-gradient(
+    circle at center,
+    rgba(249, 115, 22, 0.055) 0%,
+    rgba(194, 65, 12, 0.022) 44%,
+    rgba(194, 65, 12, 0) 74%
+  );
+  animation: mizan-orb-drift-b 34s ease-in-out infinite alternate;
+}
+
+@keyframes mizan-orb-drift-a {
+  0% {
+    transform: translate3d(0%, 0%, 0) scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translate3d(6%, 4%, 0) scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(2%, 9%, 0) scale(0.98);
+    opacity: 0.9;
+  }
+}
+
+@keyframes mizan-orb-drift-b {
+  0% {
+    transform: translate3d(0%, 0%, 0) scale(1);
+    opacity: 0.8;
+  }
+  50% {
+    transform: translate3d(-5%, -4%, 0) scale(1.07);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-2%, -8%, 0) scale(0.97);
+    opacity: 0.85;
+  }
+}
+
+/* Message entrance animations (run once per stable key; never restart on token updates) */
+@keyframes mizan-msg-in-user {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes mizan-msg-in-assistant {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mizan-surface-fade {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.mizan-msg-user {
+  animation: mizan-msg-in-user 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mizan-msg-assistant {
+  animation: mizan-msg-in-assistant 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mizan-surface-enter {
+  animation: mizan-surface-fade 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Minimal, calm AI thinking dots (opacity + subtle scale, no jarring bounce) */
+@keyframes mizan-thinking-pulse {
+  0%,
+  80%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.84);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.mizan-thinking-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: var(--color-primary-green);
+  animation: mizan-thinking-pulse 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.mizan-thinking-dot:nth-child(2) {
+  animation-delay: 180ms;
+}
+
+.mizan-thinking-dot:nth-child(3) {
+  animation-delay: 360ms;
+}
+
+/* ============================================================
+   MIZANA Daily Activity Flame Progression (0/4 -> 4/4)
+   Brand-aligned (#1E7A4C, #C2410C, #F97316), GPU-friendly
+   ============================================================ */
+
+@keyframes mizan-flame-breathe {
+  0%,
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.05) translate3d(0, -1.5px, 0);
+  }
+}
+
+@keyframes mizan-flame-intense {
+  0%,
+  100% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.09) translate3d(0, -2.5px, 0);
+  }
+}
+
+@keyframes mizan-celebrate-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+}
+
+.mizan-flame-stage-0 {
+  opacity: 0.45;
+  transform: scale(0.92);
+  transition: transform 350ms cubic-bezier(0.22, 1, 0.36, 1), opacity 350ms ease, filter 350ms ease;
+}
+
+.mizan-flame-stage-1 {
+  opacity: 0.85;
+  filter: drop-shadow(0 0 6px rgba(249, 115, 22, 0.25));
+  transition: transform 350ms cubic-bezier(0.22, 1, 0.36, 1), opacity 350ms ease, filter 350ms ease;
+}
+
+.mizan-flame-stage-2 {
+  opacity: 0.95;
+  filter: drop-shadow(0 0 10px rgba(249, 115, 22, 0.42));
+  animation: mizan-flame-breathe 3s ease-in-out infinite;
+}
+
+.mizan-flame-stage-3 {
+  opacity: 1;
+  filter: drop-shadow(0 0 14px rgba(194, 65, 12, 0.55));
+  animation: mizan-flame-breathe 2.2s ease-in-out infinite;
+}
+
+.mizan-flame-stage-4 {
+  opacity: 1;
+  filter: drop-shadow(0 0 18px rgba(249, 115, 22, 0.7));
+  animation: mizan-flame-intense 1.8s ease-in-out infinite;
+}
+
+.mizan-flame-celebrate-ring {
+  animation: mizan-celebrate-ring 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Respect user motion preferences strictly */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .mizan-ambient-orb-primary,
+  .mizan-ambient-orb-warm,
+  .mizan-msg-user,
+  .mizan-msg-assistant,
+  .mizan-surface-enter,
+  .mizan-thinking-dot,
+  .mizan-flame-stage-2,
+  .mizan-flame-stage-3,
+  .mizan-flame-stage-4,
+  .mizan-flame-celebrate-ring {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+
+  .mizan-thinking-dot {
+    opacity: 0.85;
+  }
+}

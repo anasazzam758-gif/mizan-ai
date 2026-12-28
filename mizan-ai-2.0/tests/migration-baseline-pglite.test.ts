@@ -437,4 +437,72 @@ describe("Isolated PostgreSQL 16 (PGlite) — Baseline Reconciliation, Backfill 
       await pg.close();
     }
   }, 30_000);
+
+  it("applies 0001_sports_activity_streak.sql cleanly on top of 0000, enforces unique activity/achievement constraints, preserves foods & meals, and cleanly rolls back", async () => {
+    const pg = new PGlite();
+    try {
+      await pg.exec(`
+        CREATE TABLE foods (id TEXT PRIMARY KEY, name_en TEXT NOT NULL);
+        INSERT INTO foods VALUES ('chicken-breast', 'Chicken Breast');
+      `);
+
+      const applyMigrationFile = async (fileName: string) => {
+        const sqlText = fs.readFileSync(path.resolve(process.cwd(), "drizzle", fileName), "utf8");
+        for (const stmt of sqlText.split("--> statement-breakpoint").map((s) => s.trim()).filter(Boolean)) {
+          await pg.exec(stmt);
+        }
+      };
+
+      await applyMigrationFile("0000_init_mizan_schema.sql");
+      await applyMigrationFile("0001_sports_activity_streak.sql");
+
+      // Insert user + sports profile + daily activity + summary + achievement
+      await pg.exec(`
+        INSERT INTO mizan_users (id, name, email, role)
+        VALUES ('11111111-1111-4111-8111-111111111111', 'Athlete Test', 'athlete@example.com', 'USER');
+
+        INSERT INTO mizan_profiles (user_id, primary_sport, secondary_sports, training_intensity, timezone, target_weight_kg)
+        VALUES ('11111111-1111-4111-8111-111111111111', 'football', '["running","swimming"]'::jsonb, 'high', 'Asia/Beirut', 74);
+
+        INSERT INTO mizan_daily_activities (user_id, activity_date, category, activity_type, duration_minutes, intensity)
+        VALUES ('11111111-1111-4111-8111-111111111111', '2026-06-15', 'sport_training', 'Football Training', 60, 'high');
+
+        INSERT INTO mizan_user_achievements (user_id, achievement_code, title_en, title_ar)
+        VALUES ('11111111-1111-4111-8111-111111111111', 'first_full_day', 'First Full Day', 'أول يوم مكتمل');
+      `);
+
+      // Duplicate (user_id, activity_date, category) MUST be rejected by unique index
+      await expect(
+        pg.query(
+          `INSERT INTO mizan_daily_activities (user_id, activity_date, category, activity_type)
+           VALUES ('11111111-1111-4111-8111-111111111111', '2026-06-15', 'sport_training', 'Duplicate Football');`
+        )
+      ).rejects.toThrow();
+
+      // Duplicate (user_id, achievement_code) MUST be rejected by unique index
+      await expect(
+        pg.query(
+          `INSERT INTO mizan_user_achievements (user_id, achievement_code, title_en, title_ar)
+           VALUES ('11111111-1111-4111-8111-111111111111', 'first_full_day', 'Dup', 'مكرر');`
+        )
+      ).rejects.toThrow();
+
+      // Rollback 0001 cleanly while preserving 0000 tables & legacy foods
+      const down0001 = fs.readFileSync(
+        path.resolve(process.cwd(), "drizzle", "rollback", "0001_sports_activity_streak.down.sql"),
+        "utf8"
+      );
+      await pg.exec(down0001);
+
+      const remainingTables = await pg.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name;`
+      );
+      expect(remainingTables.rows.map((r) => r.table_name)).not.toContain("mizan_daily_activities");
+      expect(remainingTables.rows.map((r) => r.table_name)).toContain("foods");
+      expect(remainingTables.rows.map((r) => r.table_name)).toContain("mizan_users");
+      expect(remainingTables.rows.map((r) => r.table_name)).toContain("mizan_profiles");
+    } finally {
+      await pg.close();
+    }
+  }, 30_000);
 });

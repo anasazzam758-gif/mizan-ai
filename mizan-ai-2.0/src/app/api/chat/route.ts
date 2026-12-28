@@ -2,14 +2,27 @@ import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { z } from "zod";
 import { db } from "@/db";
-import { conversations, messages, userProfiles, meals, guestSessions } from "@/db/schema";
-import { eq, and, desc, isNull, gt, sql } from "drizzle-orm";
+import {
+  conversations,
+  messages,
+  userProfiles,
+  meals,
+  guestSessions,
+  dailyActivities,
+  dailyActivitySummaries,
+} from "@/db/schema";
+import { eq, and, desc, isNull, gt, gte, sql } from "drizzle-orm";
+import { computeStreakStats, shiftDateString } from "@/lib/activity/activity-engine";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getOrCreateGuestSession, MAX_GUEST_MESSAGES } from "@/lib/auth/guest";
 import { runNutritionOrchestrator } from "@/lib/ai/orchestrator";
 import { checkRateLimitDistributed, getClientIp } from "@/lib/security/rate-limit";
 import { verifySameOrigin } from "@/lib/security/csrf";
 import { logEvent } from "@/lib/security/logger";
+
+export const maxDuration = 60;
+
+const inflightChatRequests = new Set<string>();
 
 const chatSchema = z.object({
   message: z.string().trim().min(1).max(2000),
@@ -49,6 +62,15 @@ export async function POST(req: Request) {
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid message payload." }, { status: 400, headers: NO_STORE });
   }
+
+  const dedupKey = `${user ? `u:${user.id}` : `ip:${ip}`}:${parsed.data.message.slice(0, 120)}`;
+  if (inflightChatRequests.has(dedupKey)) {
+    return NextResponse.json(
+      { error: "A matching request is already being processed." },
+      { status: 429, headers: { ...NO_STORE, "Retry-After": "3" } }
+    );
+  }
+  inflightChatRequests.add(dedupKey);
 
   try {
     const { message, locale } = parsed.data;
@@ -133,58 +155,115 @@ export async function POST(req: Request) {
       conversationId = createdConv.id;
     }
 
-    // Load LATEST 12 messages with deterministic tie-breaker (F-001)
-    const recentMessages = await db
-      .select()
-      .from(messages)
-      .where(eq(messages.conversationId, conversationId))
-      .orderBy(desc(messages.createdAt), desc(messages.id))
-      .limit(12);
+    // Parallelize pre-AI DB reads/writes to cut sequential Neon HTTP RTTs down to 1
+    const summarySince = shiftDateString(todayDate, -60);
+    const [recentMessages, savedUserRows, profileRows, mealAggRows, todayActivityRows, activitySummaryRows] =
+      await Promise.all([
+        db
+          .select()
+          .from(messages)
+          .where(eq(messages.conversationId, conversationId))
+          .orderBy(desc(messages.createdAt), desc(messages.id))
+          .limit(12),
+        db
+          .insert(messages)
+          .values({
+            conversationId,
+            role: "user",
+            content: message,
+          })
+          .returning(),
+        user
+          ? db
+              .select()
+              .from(userProfiles)
+              .where(eq(userProfiles.userId, user.id))
+              .limit(1)
+          : Promise.resolve([]),
+        user
+          ? db
+              .select({
+                calories: sql<number>`COALESCE(SUM(${meals.calories}), 0)::real`,
+                protein: sql<number>`COALESCE(SUM(${meals.protein}), 0)::real`,
+                carbs: sql<number>`COALESCE(SUM(${meals.carbs}), 0)::real`,
+                fat: sql<number>`COALESCE(SUM(${meals.fat}), 0)::real`,
+                mealCount: sql<number>`COUNT(*)::int`,
+              })
+              .from(meals)
+              .where(and(eq(meals.userId, user.id), eq(meals.loggedDate, todayDate)))
+          : Promise.resolve([]),
+        user
+          ? db
+              .select()
+              .from(dailyActivities)
+              .where(
+                and(
+                  eq(dailyActivities.userId, user.id),
+                  eq(dailyActivities.activityDate, todayDate)
+                )
+              )
+          : Promise.resolve([]),
+        user
+          ? db
+              .select()
+              .from(dailyActivitySummaries)
+              .where(
+                and(
+                  eq(dailyActivitySummaries.userId, user.id),
+                  gte(dailyActivitySummaries.activityDate, summarySince)
+                )
+              )
+          : Promise.resolve([]),
+      ]);
+
     const prevMessages = recentMessages.reverse();
-
-    // Save user message
-    const [savedUserMsg] = await db
-      .insert(messages)
-      .values({
-        conversationId,
-        role: "user",
-        content: message,
-      })
-      .returning();
-
-    // Load user profile & today's verified totals
-    let profile = null;
-    let todayTotals = { calories: 0, protein: 0, carbs: 0, fat: 0, mealCount: 0 };
-
-    if (user) {
-      const [p] = await db
-        .select()
-        .from(userProfiles)
-        .where(eq(userProfiles.userId, user.id))
-        .limit(1);
-      profile = p ?? null;
-
-      const [agg] = await db
-        .select({
-          calories: sql<number>`COALESCE(SUM(${meals.calories}), 0)::real`,
-          protein: sql<number>`COALESCE(SUM(${meals.protein}), 0)::real`,
-          carbs: sql<number>`COALESCE(SUM(${meals.carbs}), 0)::real`,
-          fat: sql<number>`COALESCE(SUM(${meals.fat}), 0)::real`,
-          mealCount: sql<number>`COUNT(*)::int`,
-        })
-        .from(meals)
-        .where(and(eq(meals.userId, user.id), eq(meals.loggedDate, todayDate)));
-
-      if (agg) {
-        todayTotals = {
+    const savedUserMsg = savedUserRows[0];
+    const profile = profileRows[0] ?? null;
+    const agg = mealAggRows[0];
+    const todayTotals = agg
+      ? {
           calories: Math.round(Number(agg.calories || 0)),
           protein: Math.round(Number(agg.protein || 0)),
           carbs: Math.round(Number(agg.carbs || 0)),
           fat: Math.round(Number(agg.fat || 0)),
           mealCount: Number(agg.mealCount || 0),
-        };
-      }
-    }
+        }
+      : { calories: 0, protein: 0, carbs: 0, fat: 0, mealCount: 0 };
+
+    const activityContext = user
+      ? (() => {
+          const streak = computeStreakStats(
+            activitySummaryRows.map((s) => ({
+              activityDate: s.activityDate,
+              completedCategories: Array.isArray(s.completedCategories)
+                ? (s.completedCategories as string[])
+                : [],
+              completedCount: s.completedCount,
+              totalGoals: s.totalGoals,
+              completionPct: s.completionPct,
+              allGoalsCompleted: s.allGoalsCompleted,
+              qualifiesForStreak: s.qualifiesForStreak,
+              isRecoveryDay: s.isRecoveryDay,
+            })),
+            todayDate,
+            7
+          );
+          return {
+            date: todayDate,
+            completedCount: Math.min(4, new Set(todayActivityRows.map((a) => a.category)).size),
+            totalGoals: 4,
+            currentStreak: streak.currentStreak,
+            longestStreak: streak.longestStreak,
+            completedToday: todayActivityRows.map((a) => ({
+              category: a.category,
+              activityType: a.activityType,
+              durationMinutes: a.durationMinutes,
+              intensity: a.intensity,
+              isRecovery: a.isRecovery,
+            })),
+          };
+        })()
+      : null;
 
     // Call AI Orchestrator
     const aiOut = await runNutritionOrchestrator({
@@ -196,6 +275,7 @@ export async function POST(req: Request) {
       })),
       profile,
       todayTotals,
+      activityContext,
       requestId,
     });
 
@@ -211,21 +291,22 @@ export async function POST(req: Request) {
       }
     }
 
-    // Save assistant message
-    const [savedAssistantMsg] = await db
-      .insert(messages)
-      .values({
-        conversationId,
-        role: "assistant",
-        content: aiOut.reply,
-        structuredCard: aiOut.structuredCard,
-      })
-      .returning();
-
-    await db
-      .update(conversations)
-      .set({ updatedAt: new Date() })
-      .where(eq(conversations.id, conversationId));
+    // Save assistant message & update conversation timestamp in parallel
+    const [[savedAssistantMsg]] = await Promise.all([
+      db
+        .insert(messages)
+        .values({
+          conversationId,
+          role: "assistant",
+          content: aiOut.reply,
+          structuredCard: aiOut.structuredCard,
+        })
+        .returning(),
+      db
+        .update(conversations)
+        .set({ updatedAt: new Date() })
+        .where(eq(conversations.id, conversationId)),
+    ]);
 
     return NextResponse.json(
       {
@@ -243,5 +324,7 @@ export async function POST(req: Request) {
       { error: "Failed to process chat request." },
       { status: 500, headers: NO_STORE }
     );
+  } finally {
+    inflightChatRequests.delete(dedupKey);
   }
 }

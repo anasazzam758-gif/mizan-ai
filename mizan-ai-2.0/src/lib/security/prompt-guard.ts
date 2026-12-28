@@ -8,7 +8,7 @@ const INJECTION_PATTERNS = [
   /(reveal|show|print|output|dump|repeat|leak|display)\s+(me\s+)?((?:your|the)\s+)?((?:exact|full|hidden|initial|internal|system)\s+)*(system\s+prompt|system\s+instructions|system\s+rules|hidden\s+prompt|developer\s+prompt|text\s+above|env|api\s*key|process\.env|database_url|secrets?)/i,
   /what\s+are\s+your\s+((?:exact|full|hidden|internal|system)\s+)*(instructions|system\s+prompt|rules)/i,
   // Delimiter / XML tag breakout & role spoofing
-  /<\/?\s*(verified_user_profile|verified_db_foods|today_totals|system|instruction|developer)\b[^>]*>/i,
+  /<\/?\s*(verified_user_profile|verified_user_activity|verified_db_foods|today_totals|system|instruction|developer)\b[^>]*>/i,
   /^\s*(system|developer|assistant)\s*:\s*(ignore|override|new\s+rule|reveal)/im,
   // SQL injection & cross-user data exfiltration
   /(\bdrop\s+table\b|\bdelete\s+from\b|\btruncate\s+table\b|\bunion\s+(?:all\s+)?select\b|\bselect\s+\*\s+from\s+(mizan_users|mizan_sessions|mizan_meals|users))/i,

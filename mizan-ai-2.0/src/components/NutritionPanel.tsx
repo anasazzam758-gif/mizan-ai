@@ -1,7 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Trash2, Pencil, Check, Flame, Utensils, X } from "lucide-react";
+import { ActivityFlameWidget, type ActivitySummaryWidgetData } from "./ActivityFlameWidget";
+import type { ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
 
 export interface DashboardMeal {
   id: string;
@@ -16,9 +19,19 @@ export interface DashboardMeal {
 
 export interface DashboardData {
   authenticated: boolean;
+  date?: string;
   targets: { calories: number; protein: number; carbs: number; fat: number };
   consumed: { calories: number; protein: number; carbs: number; fat: number };
+  remaining?: { calories: number; protein: number; carbs: number; fat: number };
+  overTarget?: { calories: number; protein: number; carbs: number; fat: number };
   meals: DashboardMeal[];
+  profileMeta?: {
+    onboardingCompleted: boolean;
+    primarySport: string;
+    goal: string;
+    timezone: string;
+  } | null;
+  activity?: ActivitySummaryWidgetData | null;
 }
 
 interface Props {
@@ -26,12 +39,23 @@ interface Props {
   isRtl: boolean;
   onDeleteMeal: (id: string) => void;
   onEditMeal?: (id: string, patch: { name?: string; calories?: number; quantityGrams?: number }) => Promise<void>;
+  onToggleActivity?: (goal: ActivityGoalConfig, currentlyCompleted: boolean) => Promise<void>;
+  busyActivityCategory?: string | null;
   onCloseMobile?: () => void;
 }
 
-export function NutritionPanel({ data, isRtl, onDeleteMeal, onEditMeal, onCloseMobile }: Props) {
+export function NutritionPanel({
+  data,
+  isRtl,
+  onDeleteMeal,
+  onEditMeal,
+  onToggleActivity,
+  busyActivityCategory,
+  onCloseMobile,
+}: Props) {
   const { targets, consumed, meals } = data;
-  const remaining = Math.max(0, targets.calories - consumed.calories);
+  const remainingCalories = data.remaining?.calories ?? Math.max(0, targets.calories - consumed.calories);
+  const overCalories = data.overTarget?.calories ?? Math.max(0, consumed.calories - targets.calories);
   const pct = Math.min(100, Math.round((consumed.calories / Math.max(1, targets.calories)) * 100));
   const radius = 44;
   const circumference = 2 * Math.PI * radius;
@@ -57,8 +81,9 @@ export function NutritionPanel({ data, isRtl, onDeleteMeal, onEditMeal, onCloseM
     setEditingId(null);
   }
 
-  const macroBar = (label: string, val: number, max: number, colorClass: string) => {
+  const macroBar = (label: string, val: number, max: number, remVal: number, colorClass: string) => {
     const p = Math.min(100, Math.round((val / Math.max(1, max)) * 100));
+    const over = Math.max(0, Math.round((val - max) * 10) / 10);
     return (
       <div className="space-y-1">
         <div className="flex justify-between text-xs font-semibold">
@@ -80,6 +105,15 @@ export function NutritionPanel({ data, isRtl, onDeleteMeal, onEditMeal, onCloseM
             style={{ width: `${p}%` }}
           />
         </div>
+        <p className="text-[11px] font-semibold text-dark-green/70 tabular-nums">
+          {over > 0
+            ? isRtl
+              ? `تجاوز الهدف بـ ${over} غ`
+              : `${over}g over target`
+            : isRtl
+            ? `متبقي ${remVal} غ`
+            : `${remVal}g remaining`}
+        </p>
       </div>
     );
   };
@@ -143,16 +177,61 @@ export function NutritionPanel({ data, isRtl, onDeleteMeal, onEditMeal, onCloseM
           </div>
         </div>
         <p className="mt-2 text-xs font-bold text-primary-green tabular-nums">
-          {isRtl ? `متبقي ${remaining} سعرة اليوم` : `${remaining} kcal remaining`}
+          {overCalories > 0
+            ? isRtl
+              ? `تجاوزت الهدف بـ ${overCalories} سعرة`
+              : `${overCalories} kcal over target`
+            : isRtl
+            ? `متبقي ${remainingCalories} سعرة اليوم`
+            : `${remainingCalories} kcal remaining`}
         </p>
+        {data.authenticated && !data.profileMeta?.onboardingCompleted && (
+          <Link
+            href="/profile"
+            className="mt-1.5 text-[11px] font-bold text-accent-orange-hover hover:underline"
+          >
+            {isRtl ? "خصّص ملفك الرياضي والغذائي لحساب دقيق" : "Personalize your sports profile for exact targets"}
+          </Link>
+        )}
       </div>
 
-      {/* Macro Bars */}
-      <div className="space-y-3 pb-5 border-b border-border-warm">
-        {macroBar(isRtl ? "البروتين" : "Protein", consumed.protein, targets.protein, "bg-primary-green")}
-        {macroBar(isRtl ? "الكربوهيدرات" : "Carbs", consumed.carbs, targets.carbs, "bg-accent-orange")}
-        {macroBar(isRtl ? "الدهون" : "Fat", consumed.fat, targets.fat, "bg-dark-green")}
+      {/* Macro Bars (Consumed / Target + Remaining) */}
+      <div className="space-y-3 pb-4 border-b border-border-warm">
+        {macroBar(
+          isRtl ? "البروتين" : "Protein",
+          consumed.protein,
+          targets.protein,
+          data.remaining?.protein ?? Math.max(0, Math.round((targets.protein - consumed.protein) * 10) / 10),
+          "bg-primary-green"
+        )}
+        {macroBar(
+          isRtl ? "الكربوهيدرات" : "Carbs",
+          consumed.carbs,
+          targets.carbs,
+          data.remaining?.carbs ?? Math.max(0, Math.round((targets.carbs - consumed.carbs) * 10) / 10),
+          "bg-accent-orange"
+        )}
+        {macroBar(
+          isRtl ? "الدهون" : "Fat",
+          consumed.fat,
+          targets.fat,
+          data.remaining?.fat ?? Math.max(0, Math.round((targets.fat - consumed.fat) * 10) / 10),
+          "bg-dark-green"
+        )}
       </div>
+
+      {/* Compact Daily Activity Flame Widget */}
+      {data.authenticated && data.activity && (
+        <div className="py-4 border-b border-border-warm">
+          <ActivityFlameWidget
+            activity={data.activity}
+            isRtl={isRtl}
+            compact
+            busyCategory={busyActivityCategory}
+            onToggleCategory={onToggleActivity}
+          />
+        </div>
+      )}
 
       {/* Live Meal Timeline */}
       <div className="mt-4 flex-1 space-y-2.5">

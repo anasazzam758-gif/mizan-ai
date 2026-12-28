@@ -8,6 +8,7 @@ import {
   Trash2,
   Database,
   User,
+  Flame,
   ShieldCheck,
   Globe,
   LogOut,
@@ -138,10 +139,17 @@ export function ChatSidebar({
           {isRtl ? "مستكشف الأطعمة" : "Food Explorer"}
         </Link>
         <Link
+          href="/activity"
+          className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-dark-green/85 hover:bg-white transition"
+        >
+          <Flame className="h-4 w-4 text-accent-orange" aria-hidden="true" />
+          {isRtl ? "النشاط والسلسلة" : "Activity & Streak"}
+        </Link>
+        <Link
           href="/profile"
           className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-dark-green/85 hover:bg-white transition"
         >
-          <User className="h-4 w-4 text-accent-orange" aria-hidden="true" />
+          <User className="h-4 w-4 text-primary-green" aria-hidden="true" />
           {isRtl ? "ملفي وأهدافي" : "Nutrition Profile"}
         </Link>
         {(user?.role === "SUPER_ADMIN" || user?.role === "ADMIN") && (

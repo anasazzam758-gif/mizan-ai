@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
-import { meals } from "@/db/schema";
+import { meals, userProfiles } from "@/db/schema";
 import { eq, and, desc } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth/session";
 import { verifySameOrigin } from "@/lib/security/csrf";
 import { checkRateLimitDistributed } from "@/lib/security/rate-limit";
 import { getFoodById } from "@/lib/nutrition/food-engine";
 import { scaleNutrients } from "@/lib/nutrition/calculator";
+import { invalidateUserReadCaches } from "@/lib/cache/user-cache";
+import { getLocalDateString } from "@/lib/activity/activity-engine";
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const NO_STORE = { "Cache-Control": "no-store, private" };
@@ -36,9 +38,17 @@ export async function GET(req: Request) {
   if (rawDate && !DATE_REGEX.test(rawDate)) {
     return NextResponse.json({ error: "Invalid date format (expected YYYY-MM-DD)." }, { status: 400, headers: NO_STORE });
   }
-  const date = rawDate || new Date().toISOString().slice(0, 10);
-
   try {
+    let date = rawDate;
+    if (!date) {
+      const [profile] = await db
+        .select({ timezone: userProfiles.timezone })
+        .from(userProfiles)
+        .where(eq(userProfiles.userId, user.id))
+        .limit(1);
+      date = getLocalDateString(profile?.timezone);
+    }
+
     const list = await db
       .select()
       .from(meals)
@@ -82,7 +92,15 @@ export async function POST(req: Request) {
 
   try {
     const d = parsed.data;
-    const loggedDate = d.loggedDate || new Date().toISOString().slice(0, 10);
+    let loggedDate = d.loggedDate;
+    if (!loggedDate) {
+      const [profile] = await db
+        .select({ timezone: userProfiles.timezone })
+        .from(userProfiles)
+        .where(eq(userProfiles.userId, user.id))
+        .limit(1);
+      loggedDate = getLocalDateString(profile?.timezone);
+    }
 
     // Idempotency check scoped strictly to this user
     if (d.idempotencyKey) {
@@ -144,6 +162,7 @@ export async function POST(req: Request) {
       })
       .returning();
 
+    invalidateUserReadCaches(user.id);
     return NextResponse.json({ meal: created }, { status: 201, headers: NO_STORE });
   } catch {
     return NextResponse.json({ error: "Failed to log meal." }, { status: 500, headers: NO_STORE });

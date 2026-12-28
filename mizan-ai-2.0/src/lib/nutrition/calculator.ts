@@ -1,3 +1,5 @@
+import { getSportDefinition } from "./sports-engine";
+
 export interface MacroTargets {
   dailyCalorieTarget: number;
   dailyProteinTarget: number;
@@ -16,7 +18,9 @@ const ACTIVITY_MULTIPLIERS: Record<string, number> = {
 };
 
 /**
- * Deterministic Mifflin-St Jeor calculation (server-side source of truth).
+ * Deterministic Mifflin-St Jeor calculation with sport-specific, goal-aware,
+ * and safety-bounded calorie and macronutrient targets (server-side source of truth).
+ * Guarantees: Protein*4 + Carbs*4 + Fat*9 ≈ dailyCalorieTarget.
  */
 export function calculateDailyTargets(params: {
   age: number;
@@ -25,29 +29,81 @@ export function calculateDailyTargets(params: {
   weightKg: number;
   activityLevel: string;
   goal: string;
+  primarySport?: string | null;
+  trainingIntensity?: string | null;
+  exerciseFrequency?: number | null;
+  customCalorieTarget?: number | null;
 }): MacroTargets {
-  const { age, sex, heightCm, weightKg, activityLevel, goal } = params;
+  const {
+    age,
+    sex,
+    heightCm,
+    weightKg,
+    activityLevel,
+    goal,
+    primarySport,
+    trainingIntensity,
+    exerciseFrequency,
+    customCalorieTarget,
+  } = params;
+
+  const sport = getSportDefinition(primarySport);
   const sexOffset = sex === "female" ? -161 : 5;
   const bmr = Math.round(10 * weightKg + 6.25 * heightCm - 5 * age + sexOffset);
   const multiplier = ACTIVITY_MULTIPLIERS[activityLevel] ?? 1.55;
-  const tdee = Math.round(bmr * multiplier);
+
+  // Modest sport training-demand adjustment when frequency/intensity is elevated
+  const freq = typeof exerciseFrequency === "number" && Number.isFinite(exerciseFrequency) ? exerciseFrequency : 3;
+  const intensityBonus =
+    trainingIntensity === "high" ? 120 : trainingIntensity === "low" ? -60 : 0;
+  const freqBonus = freq >= 5 ? 100 : freq >= 4 ? 50 : 0;
+  const tdee = Math.round(bmr * multiplier + intensityBonus + freqBonus);
+
+  // Safe minimum floors (never extreme deficits)
+  const safeMinCalories = sex === "female" ? 1200 : 1500;
 
   let targetCalories = tdee;
-  if (goal === "weight_loss") targetCalories = Math.max(1200, tdee - 450);
-  else if (goal === "muscle_gain") targetCalories = tdee + 300;
+  if (goal === "weight_loss") {
+    // Cap deficit safely at ~18% or 450 kcal max, never below safe floor
+    const safeDeficit = Math.min(450, Math.round(tdee * 0.18));
+    targetCalories = Math.max(safeMinCalories, tdee - safeDeficit);
+  } else if (goal === "muscle_gain") {
+    targetCalories = tdee + 300;
+  } else if (goal === "performance") {
+    targetCalories = tdee + sport.performanceCalorieBonus;
+  }
 
-  // Protein: ~1.8g/kg for loss/gain, 1.5g/kg for maintenance
-  const proteinPerKg = goal === "weight_loss" || goal === "muscle_gain" ? 1.8 : 1.5;
-  const dailyProteinTarget = Math.round(Math.min(240, Math.max(60, weightKg * proteinPerKg)));
-  const dailyFatTarget = Math.round((targetCalories * 0.25) / 9);
+  if (customCalorieTarget && Number.isFinite(customCalorieTarget)) {
+    targetCalories = Math.max(safeMinCalories, Math.min(5500, Math.round(customCalorieTarget)));
+  }
+
+  // Sport- and goal-aware protein (g/kg)
+  let proteinPerKg = sport.proteinPerKgBase;
+  if (goal === "weight_loss") proteinPerKg = Math.max(proteinPerKg, 1.8);
+  else if (goal === "muscle_gain") proteinPerKg = Math.max(proteinPerKg, 1.9);
+  else if (goal === "performance") proteinPerKg = Math.max(proteinPerKg, 1.75);
+
+  const dailyProteinTarget = Math.round(
+    Math.min(240, Math.max(60, weightKg * proteinPerKg))
+  );
+
+  // Fat: 22%–28% of calories (minimum 0.65 g/kg for hormonal health)
+  const minFatGrams = Math.round(weightKg * 0.65);
+  const rawFatGrams = Math.round((targetCalories * sport.fatShare) / 9);
+  const dailyFatTarget = Math.max(minFatGrams, Math.min(140, rawFatGrams));
+
+  // Carbohydrates fill remaining energy so P*4 + C*4 + F*9 ≈ targetCalories
   const remainingCarbsKcal = Math.max(
     0,
     targetCalories - dailyProteinTarget * 4 - dailyFatTarget * 9
   );
   const dailyCarbsTarget = Math.round(remainingCarbsKcal / 4);
 
+  // Harmonize final targetCalories to exact macro energy sum when needed
+  const macroKcal = dailyProteinTarget * 4 + dailyCarbsTarget * 4 + dailyFatTarget * 9;
+
   return {
-    dailyCalorieTarget: targetCalories,
+    dailyCalorieTarget: Math.abs(macroKcal - targetCalories) <= 15 ? targetCalories : macroKcal,
     dailyProteinTarget,
     dailyCarbsTarget,
     dailyFatTarget,

@@ -58,13 +58,117 @@ function mapFoodRow(r: Record<string, unknown>): FoodRecord {
   };
 }
 
+interface IndexedFoodEntry {
+  record: FoodRecord;
+  nameEnLower: string;
+  nameArLower: string;
+  nameArNorm: string;
+  altEnLower: string;
+  altArLower: string;
+  altArNorm: string;
+  keywordsLower: string;
+  hasCalories: boolean;
+}
+
+const FOOD_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+let catalogCache: { entries: IndexedFoodEntry[]; byId: Map<string, FoodRecord>; expiresAt: number } | null = null;
+let inflightCatalogLoad: Promise<{ entries: IndexedFoodEntry[]; byId: Map<string, FoodRecord>; expiresAt: number } | null> | null = null;
+
+function isTestEnv(): boolean {
+  return Boolean(process.env.VITEST || process.env.NODE_ENV === "test");
+}
+
+export function invalidateFoodCatalogCache(): void {
+  catalogCache = null;
+}
+
+function buildIndexedEntry(r: Record<string, unknown>): IndexedFoodEntry {
+  const record = mapFoodRow(r);
+  const nameEn = String(r.name_en || "");
+  const nameAr = String(r.name_ar || "");
+  const altEn = String(r.alt_names_en || "");
+  const altAr = String(r.alt_names_ar || "");
+  const kw = String(r.search_keywords || "");
+  return {
+    record,
+    nameEnLower: nameEn.toLowerCase(),
+    nameArLower: nameAr.toLowerCase(),
+    nameArNorm: normalizeArabicText(nameAr.toLowerCase()),
+    altEnLower: altEn.toLowerCase(),
+    altArLower: altAr.toLowerCase(),
+    altArNorm: normalizeArabicText(altAr.toLowerCase()),
+    keywordsLower: kw.toLowerCase(),
+    hasCalories: record.calories !== null,
+  };
+}
+
+async function loadFoodCatalogCached() {
+  if (isTestEnv()) return null;
+  const now = Date.now();
+  if (catalogCache && catalogCache.expiresAt > now) {
+    return catalogCache;
+  }
+  if (inflightCatalogLoad) {
+    return inflightCatalogLoad;
+  }
+
+  inflightCatalogLoad = (async () => {
+    try {
+      const rows = (await sql`
+        SELECT
+          id::text AS id,
+          name_en,
+          name_ar,
+          alt_names_en,
+          alt_names_ar,
+          search_keywords,
+          calories_kcal,
+          protein_g,
+          carbs_g,
+          fat_g,
+          fiber_g,
+          serving_grams,
+          serving_unit_en,
+          serving_unit_ar,
+          is_estimated,
+          nutrition_data_status,
+          confidence_level::text AS confidence_level
+        FROM foods
+        ORDER BY
+          (CASE WHEN calories_kcal IS NOT NULL THEN 0 ELSE 1 END) ASC,
+          is_estimated ASC,
+          name_en ASC
+      `) as Record<string, unknown>[];
+
+      const entries = rows.map(buildIndexedEntry);
+      const byId = new Map<string, FoodRecord>();
+      for (const e of entries) {
+        byId.set(e.record.id, e.record);
+      }
+      catalogCache = { entries, byId, expiresAt: Date.now() + FOOD_CACHE_TTL_MS };
+      return catalogCache;
+    } catch {
+      return catalogCache; // Serve stale cache if Neon briefly blips
+    } finally {
+      inflightCatalogLoad = null;
+    }
+  })();
+
+  return inflightCatalogLoad;
+}
+
 /**
- * Fetches a single food record by exact ID from Neon `foods` table.
+ * Fetches a single food record by exact ID from Neon `foods` table (with 5-min in-memory cache).
  * Used for deterministic server-side macro verification on meal logging.
  */
 export async function getFoodById(id: string): Promise<FoodRecord | null> {
   const cleanId = id.trim().slice(0, 120);
   if (!cleanId) return null;
+
+  const cached = await loadFoodCatalogCached();
+  if (cached) {
+    return cached.byId.get(cleanId) ?? null;
+  }
 
   try {
     const rows = (await sql`
@@ -95,8 +199,8 @@ export async function getFoodById(id: string): Promise<FoodRecord | null> {
 }
 
 /**
- * Searches the real Neon `foods` table using parameterized queries with Arabic normalization
- * and relevance ranking across `name_en`, `name_ar`, `alt_names_ar`, `alt_names_en`, and `search_keywords`.
+ * Searches the real Neon `foods` table using cached pre-normalized catalog (sub-millisecond)
+ * with direct parameterized SQL fallback in test environments.
  */
 export async function searchFoodsInDb(query: string, limit = 8, offset = 0): Promise<FoodRecord[]> {
   const clean = query.trim().slice(0, 80);
@@ -104,6 +208,46 @@ export async function searchFoodsInDb(query: string, limit = 8, offset = 0): Pro
 
   const safeLimit = Math.min(50, Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : 8));
   const safeOffset = Math.max(0, Number.isFinite(offset) ? Math.floor(offset) : 0);
+
+  const cached = await loadFoodCatalogCached();
+  if (cached) {
+    const cleanLower = clean.toLowerCase();
+    const normArabic = normalizeArabicText(cleanLower);
+    const scored: { entry: IndexedFoodEntry; rank: number }[] = [];
+
+    for (const entry of cached.entries) {
+      let rank = -1;
+      if (entry.nameEnLower === cleanLower || entry.nameArLower === cleanLower) {
+        rank = 0;
+      } else if (entry.nameEnLower.includes(cleanLower) || entry.nameArLower.includes(cleanLower)) {
+        rank = 1;
+      } else if (normArabic && entry.nameArNorm.includes(normArabic)) {
+        rank = 2;
+      } else if (
+        entry.altArLower.includes(cleanLower) ||
+        entry.altEnLower.includes(cleanLower) ||
+        (normArabic && entry.altArNorm.includes(normArabic))
+      ) {
+        rank = 3;
+      } else if (entry.keywordsLower.includes(cleanLower)) {
+        rank = 4;
+      }
+      if (rank >= 0) {
+        scored.push({ entry, rank });
+      }
+    }
+
+    scored.sort((a, b) => {
+      const calDiff = (a.entry.hasCalories ? 0 : 1) - (b.entry.hasCalories ? 0 : 1);
+      if (calDiff !== 0) return calDiff;
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      const estDiff = (a.entry.record.isEstimated ? 1 : 0) - (b.entry.record.isEstimated ? 1 : 0);
+      if (estDiff !== 0) return estDiff;
+      return a.entry.nameEnLower.localeCompare(b.entry.nameEnLower);
+    });
+
+    return scored.slice(safeOffset, safeOffset + safeLimit).map((s) => s.entry.record);
+  }
 
   const rawPattern = `%${clean}%`;
   const normArabic = normalizeArabicText(clean);
@@ -160,6 +304,11 @@ export async function listFoodsFromDb(search: string, limit = 24, offset = 0): P
   const clean = search.trim().slice(0, 80);
   if (clean) return searchFoodsInDb(clean, safeLimit, safeOffset);
 
+  const cached = await loadFoodCatalogCached();
+  if (cached) {
+    return cached.entries.slice(safeOffset, safeOffset + safeLimit).map((e) => e.record);
+  }
+
   try {
     const rows = (await sql`
       SELECT
@@ -183,6 +332,45 @@ export async function listFoodsFromDb(search: string, limit = 24, offset = 0): P
         is_estimated ASC,
         name_en ASC
       LIMIT ${safeLimit} OFFSET ${safeOffset}
+    `) as Record<string, unknown>[];
+
+    return rows.map(mapFoodRow);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Returns all database foods with nutrition data from the cached catalog (sub-ms)
+ * for contextual sport-specific food recommendations without ever fabricating values.
+ */
+export async function getAllFoodsForRecommendations(): Promise<FoodRecord[]> {
+  const cached = await loadFoodCatalogCached();
+  if (cached) {
+    return cached.entries.map((e) => e.record);
+  }
+
+  try {
+    const rows = (await sql`
+      SELECT
+        id::text AS id,
+        name_en,
+        name_ar,
+        calories_kcal,
+        protein_g,
+        carbs_g,
+        fat_g,
+        fiber_g,
+        serving_grams,
+        serving_unit_en,
+        serving_unit_ar,
+        is_estimated,
+        nutrition_data_status,
+        confidence_level::text AS confidence_level
+      FROM foods
+      WHERE calories_kcal IS NOT NULL
+      ORDER BY is_estimated ASC, name_en ASC
+      LIMIT 600
     `) as Record<string, unknown>[];
 
     return rows.map(mapFoodRow);

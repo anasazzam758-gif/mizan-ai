@@ -1,10 +1,15 @@
 import { NextResponse } from "next/server";
 import { listFoodsFromDb } from "@/lib/nutrition/food-engine";
-import { checkRateLimitDistributed, getClientIp } from "@/lib/security/rate-limit";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
+
+const PUBLIC_CACHE_HEADERS = {
+  "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
+};
 
 export async function GET(req: Request) {
   const ip = getClientIp(req);
-  const rl = await checkRateLimitDistributed(`foods:ip:${ip}`, 60, 60 * 1000);
+  // Public read-only catalog uses fast in-memory rate limiting to avoid DB write-lock contention at scale
+  const rl = checkRateLimit(`foods:ip:${ip}`, 120, 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Too many food search requests." },
@@ -20,5 +25,5 @@ export async function GET(req: Request) {
   const offset = Number.isFinite(parsedOffset) ? Math.max(0, Math.floor(parsedOffset)) : 0;
 
   const foods = await listFoodsFromDb(q, limit, offset);
-  return NextResponse.json({ foods });
+  return NextResponse.json({ foods }, { headers: PUBLIC_CACHE_HEADERS });
 }

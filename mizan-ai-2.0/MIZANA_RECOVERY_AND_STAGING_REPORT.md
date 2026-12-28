@@ -1,8 +1,8 @@
 # MIZANA AI 2.0 — Recovery & Staging Readiness Report
 
 **Date:** 2026-12-27  
-**Current Phase Completed:** **TASK 1 (Database Recovery — Local Verified)** & **TASK 2 (Comprehensive Git Audit — Rebase Approval Required)**  
-**Tasks Pending Approval:** Executing safe Rebase completion (`git add -A` after backup → `git rebase --continue`) and TASK 3 (Neon Staging Branch Migration & 12 Playwright Tests)
+**Current Phase Completed:** **TASK 1 (Database Recovery — Local Verified)** & **TASK 2 (Git Audit & Local Rebase Completed — Verified)**  
+**Tasks Pending Approval:** TASK 3 (Neon Staging Branch Migration & 12 Playwright Tests) — **NO `git push` executed**
 
 ---
 
@@ -14,10 +14,10 @@
   3. **Task 2 (`npm run lint`):** `next lint` exited `1` because no ESLint configuration file (`.eslintrc*` / `eslint.config.*`) exists in `mizan-ai-2.0/`, triggering the interactive setup wizard in non-interactive mode.
 - **Problems Fixed:**
   - **Task 1:** Fixed `created_at` historical backfill, naive-timestamp conversion, and partial-migration recovery in [scripts/baseline-existing-db.ts](file:///c:/Users/Laptop%20Pro/Downloads/mizan-ai-2.0/mizan-ai-2.0/scripts/baseline-existing-db.ts) and [scripts/init-db.ts](file:///c:/Users/Laptop%20Pro/Downloads/mizan-ai-2.0/mizan-ai-2.0/scripts/init-db.ts); verified with 3 isolated PostgreSQL 16 (`PGlite`) tests (`3/3 PASS`), `drizzle-kit check` (`PASS`), `typecheck` (`PASS`), and `vitest` (`192/192 PASS`).
-  - **Task 2:** Completed full read-only forensic audit of all **88 working-tree entries** (`84` tracked + `4` untracked), identified the 6-file staged-index corruption before any destructive Git command ran, and prepared a zero-loss rebase completion plan awaiting explicit owner approval.
+  - **Task 2:** Created verified backups (branch `backup/pre-rebase-6454afc`, unstaged & staged patches, and external untracked backup directory), re-staged all 88 audited working-tree files (recovering all 6 corrupted 1-line staged blobs), verified zero secrets/conflicts/single-line blobs in the index, and completed the local rebase cleanly onto `e0dbc9b` as commit **`47fe1192b162f9fad6b77da183ce6aeb7652402a`** (`main`, `0` pushes). Post-rebase `typecheck`, `vitest` (`192/192`), `drizzle-kit check`, and `next build` (`27/27` routes) all passed with exit code `0`.
 - **Remaining Blockers:**
-  - Explicit approval to execute safe backup + re-stage + `git rebase --continue` (do NOT push).
   - TASK 3 (Neon Staging branch reconciliation/migration + 12 Playwright E2E journeys against Staging).
+  - Non-interactive ESLint config (`npm run lint` currently prompts interactively because no `.eslintrc*` / `eslint.config.*` exists).
 
 ---
 
@@ -196,31 +196,56 @@ Commit `e0dbc9b` modified the 6 files below for F-001..F-007. Commit `6454afc` (
 
 *(Total audited: `10 + 11 + 16 + 19 + 15 + 17 = 88` files — 100% of `git status --short` accounted for; zero deleted files, zero secrets.)*
 
-### Safe Rebase Completion Plan (STOPPED — Awaiting Explicit Approval)
-1. **Back up original commit & working tree first (zero data loss):**
-   ```powershell
-   git branch backup/pre-rebase-6454afc 6454afc
-   git diff > ..\mizan_working_tree_backup.patch
-   ```
-2. **Overwrite the 6 corrupted 1-line index blobs and stage all verified working-tree files:**
-   ```powershell
-   git add -A
-   ```
-   *(Immediately verify `git diff --cached --name-only` contains zero `.env.local` / secret files and zero 1-line corrupted files before continuing.)*
-3. **Complete the 1-commit rebase cleanly:**
-   ```powershell
-   git rebase --continue
-   ```
-4. **Post-rebase verification (NO `git push`):**
-   - `git status`, `git log --oneline -5`, `git diff --check -- ':!*.md'`
-   - `npm run typecheck`, `npm run test`, `npx drizzle-kit check`, `npm run build`
-5. **NEVER run `git rebase --continue` before `git add -A`** (would commit the 6 corrupted 1-line staged blobs), and **NEVER run `git rebase --abort` or `git reset --hard`** (would wipe all unstaged security, Next.js `15.5.31`, Task 1, and test fixes).
+### Rebase Completion, Backups & Post-Rebase Verification (EXECUTED & VERIFIED)
+
+#### Backup Locations & Verification (Zero Overwrites)
+| Backup Artifact | Location / Ref | Verified Size / Hash |
+|---|---|---|
+| Pre-rebase Git branch | `refs/heads/backup/pre-rebase-6454afc` | `6454afcb8522520705c1669941e6f26cf4cf792a` (verified absent before creation) |
+| Unstaged diff patch | `C:\Users\Laptop Pro\Downloads\mizan_unstaged_backup.patch` | `671,031` bytes |
+| Staged diff patch | `C:\Users\Laptop Pro\Downloads\mizan_staged_backup.patch` | `941,050` bytes |
+| Untracked files backup | `C:\Users\Laptop Pro\Downloads\mizan_untracked_backup\` | 4 files: `MIZANA_RECOVERY_AND_STAGING_REPORT.md` (`24,929` B), `PROJECT_REMEDIATION_REPORT.md` (`14,997` B), `STAGING_RELEASE_REPORT.md` (`8,940` B), `tests\migration-baseline-pglite.test.ts` (`21,270` B) |
+
+#### Rebase Result & Final Commit
+- **Status:** **COMPLETED SUCCESSFULLY** (`Successfully rebased and updated refs/heads/main.`)
+- **Final Commit Hash:** `47fe1192b162f9fad6b77da183ce6aeb7652402a` (`47fe119`)
+- **Commit Message:** `fix: production readiness, Arabic default, atomic guest limit, distributed rate limit`
+- **Files Included in Commit `47fe119`:** **88 files changed, 8,589 insertions(+), 1,059 deletions(-)** (all 88 audited files listed in tables A–F above; `0` secrets, `0` `.env.local` files)
+- **Git Push:** **NOT EXECUTED** (`main` is ahead of `origin/main` by `1` local commit)
+
+#### Six-File Corruption Recovery Verification (In `HEAD` Commit `47fe119`)
+| File (`mizan-ai-2.0/...`) | Before Re-Stage (Staged `:0`) | Committed in `HEAD` (`47fe119`) | Status |
+|---|---|---|---|
+| `drizzle.config.ts` | 1 line (corrupt) | **21 lines** | **RECOVERED & VERIFIED** |
+| `scripts/init-db.ts` | 1 line (corrupt) | **171 lines** (includes Task 1 `created_at` backfill fix) | **RECOVERED & VERIFIED** |
+| `src/app/api/chat/route.ts` | 1 line (corrupt) | **221 lines** | **RECOVERED & VERIFIED** |
+| `src/components/ChatWorkspace.tsx` | 1 line (corrupt) | **576 lines** | **RECOVERED & VERIFIED** |
+| `src/lib/ai/orchestrator.ts` | 1 line (corrupt) | **398 lines** | **RECOVERED & VERIFIED** |
+| `src/lib/security/rate-limit.ts` | 1 line (corrupt) | **133 lines** | **RECOVERED & VERIFIED** |
+
+#### Post-Rebase Verification Commands & Actual Exit Codes
+| Command | Exit Code | Actual Result |
+|---|---|---|
+| `git status` (immediately after rebase) | **`0`** | `On branch main` / `ahead of 'origin/main' by 1 commit` / `nothing to commit, working tree clean` *(Note: updating this report afterward leaves only `MIZANA_RECOVERY_AND_STAGING_REPORT.md` modified in working tree)* |
+| `git log --oneline -5` | **`0`** | `47fe119` → `e0dbc9b` → `c9b1824` → `953c8cd` → `5b4c0b5` |
+| `git diff HEAD^ HEAD --check` | **`2`** | `74` trailing-whitespace notices solely from intentional 2-space Markdown line breaks (`  `) inside `.md` reports |
+| `git diff HEAD^ HEAD --check -- ':!*.md'` | **`0`** | `0` whitespace or conflict errors in all code/config/SQL/test files |
+| `npm run typecheck` | **`0`** | `tsc --noEmit` — `0` errors |
+| `npm run test` | **`0`** | **192 / 192 PASS** (`5 / 5` test files in `6.07s`, including `3 / 3` isolated PostgreSQL 16 tests) |
+| `npx drizzle-kit check` | **`0`** | `Everything's fine 🐶🔥` |
+| `npm run build` | **`0`** | `Next.js 15.5.31` production build succeeded (`27 / 27` routes compiled in `3.7s`) |
 
 ---
 
-## 4. Neon Staging (TASK 3 — NOT STARTED / BLOCKED)
-- **Production Status:** Confirmed **100% UNTOUCHED** (`0` connections).
-- **Staging Status:** Not started (blocked until Task 2 rebase completion is approved and executed).
+## 4. Neon Staging (TASK 3 — PHASE 1 SAFETY GATE BLOCKED)
+- **Production Status:** Confirmed **100% UNTOUCHED** (`0` connections, `0` queries).
+- **Phase 1 Safety Gate Findings:**
+  - `.env.staging.local`: **MISSING** (checked `mizan-ai-2.0/.env.staging.local`, `../.env.staging.local`, and recursive `*.env*` scan — only `.env.example` and `.env.local` exist).
+  - `git check-ignore -v .env.staging.local`: **PASS (`exit 0`)** → `mizan-ai-2.0/.gitignore:7:.env*` excludes `.env.staging.local` from Git.
+  - `.env.local` endpoint check: `ep-icy-river-bh25nji4-pooler.c-10.eu-central-1.aws.neon.tech` (`/neondb`) — **MATCHES PRODUCTION REFERENCE (`ep-icy-river-bh25nji4-pooler`)**.
+  - **Environment Loading Audit:** `drizzle.config.ts`, `scripts/baseline-existing-db.ts`, `npm run db:migrate`, and Next.js all load `.env.local` by default (none automatically load `.env.staging.local`), and all respect pre-existing `process.env.DATABASE_URL` (`override: false`). Therefore, every Staging migration and Next.js command MUST explicitly load `.env.staging.local` into `process.env` and verify the endpoint host does NOT match `ep-icy-river-bh25nji4-pooler` before connecting.
+- **Action Taken:** **STOPPED IMMEDIATELY** per Phase 1 Safety Gate rules. Zero database connections or migrations executed.
+- **Required Human Action:** Create a separate Neon Staging branch in the Neon Console, copy its pooled connection string into `mizan-ai-2.0/.env.staging.local` (along with Staging `GEMINI_API_KEY`, `AUTH_SECRET`, `NEXT_PUBLIC_APP_URL=http://localhost:3000`, etc.), verify its hostname differs from `ep-icy-river-bh25nji4-pooler`, and notify to resume Phase 1 verification.
 
 ---
 
@@ -238,13 +263,13 @@ Commit `e0dbc9b` modified the 6 files below for F-001..F-007. Commit `6454afc` (
 ---
 
 ## 7. Remaining Risks & Unfinished Work
-1. **Staged-Index Corruption Risk (Active until approved):** The Git index currently holds 1-line corrupted versions of 6 core files (`drizzle.config.ts`, `scripts/init-db.ts`, `src/app/api/chat/route.ts`, `src/components/ChatWorkspace.tsx`, `src/lib/ai/orchestrator.ts`, `src/lib/security/rate-limit.ts`). Must be replaced via `git add -A` before `git rebase --continue`.
-2. **ESLint Not Configured (`npm run lint` exit 1):** `mizan-ai-2.0/` has no ESLint config file yet; `next lint` prompts interactively. Recommend adding a non-interactive ESLint config in a separate approved step.
-3. **`tsconfig.tsbuildinfo` Tracked in Git:** Build cache file shows as `MM`; harmless for rebase but ideally added to `.gitignore` and untracked later.
-4. **TASK 3 (Pending):** Neon Staging branch reconciliation/migration + full 12-journey Playwright E2E execution against Staging.
+1. **TASK 3 (Pending):** Confirm isolated Neon Staging branch, apply non-destructive reconciliation + `npm run db:migrate` + schema verification on Staging only (never Production), and execute all 12 Playwright E2E journeys against Staging.
+2. **ESLint Not Configured (`npm run lint` exit 1):** `mizan-ai-2.0/` has no `.eslintrc*` / `eslint.config.*` file yet; `next lint` prompts interactively.
+3. **`tsconfig.tsbuildinfo` Tracked in Git:** Build cache file is currently tracked in commit `47fe119`; harmless, can be untracked in a future cleanup commit.
+4. **Report Update After Rebase:** Updating `MIZANA_RECOVERY_AND_STAGING_REPORT.md` with post-rebase commit evidence leaves only this single documentation file modified locally until your next commit.
 
 ---
 
 ## 8. Final Project Status
 
-**`GIT REVIEW COMPLETE — REBASE APPROVAL REQUIRED`**
+**`DATABASE AND GIT VERIFIED — STAGING PENDING`**

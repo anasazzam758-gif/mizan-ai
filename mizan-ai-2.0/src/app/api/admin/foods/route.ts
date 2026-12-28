@@ -4,7 +4,7 @@ import { sql as neonSql } from "@/db";
 import { getCurrentUser, isAdminRole } from "@/lib/auth/session";
 import { verifySameOrigin } from "@/lib/security/csrf";
 import { checkRateLimitDistributed } from "@/lib/security/rate-limit";
-import { listFoodsFromDb } from "@/lib/nutrition/food-engine";
+import { listFoodsFromDb, invalidateFoodCatalogCache } from "@/lib/nutrition/food-engine";
 
 const NO_STORE = { "Cache-Control": "no-store, private" };
 const SAFE_FOOD_ID = /^[a-z0-9][a-z0-9-]{1,98}[a-z0-9]$/;
@@ -109,6 +109,7 @@ export async function POST(req: Request) {
       RETURNING id, name_en, name_ar, calories_kcal, protein_g, carbs_g, fat_g, serving_grams, is_estimated
     `) as Record<string, unknown>[];
 
+    invalidateFoodCatalogCache();
     return NextResponse.json({ food: rows[0] }, { status: 201, headers: NO_STORE });
   } catch {
     return NextResponse.json({ error: "Failed to create food entry." }, { status: 500, headers: NO_STORE });
@@ -121,6 +122,14 @@ export async function PATCH(req: Request) {
   }
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
+
+  const rl = await checkRateLimitDistributed(`admin:foods:u:${auth.user.id}`, 30, 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Rate limit exceeded." },
+      { status: 429, headers: { ...NO_STORE, "Retry-After": String(rl.retryAfterSec) } }
+    );
+  }
 
   let body: unknown;
   try {
@@ -155,6 +164,7 @@ export async function PATCH(req: Request) {
     if (rows.length === 0) {
       return NextResponse.json({ error: "Food entry not found." }, { status: 404, headers: NO_STORE });
     }
+    invalidateFoodCatalogCache();
     return NextResponse.json({ food: rows[0] }, { headers: NO_STORE });
   } catch {
     return NextResponse.json({ error: "Failed to update food entry." }, { status: 500, headers: NO_STORE });
@@ -168,6 +178,14 @@ export async function DELETE(req: Request) {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
 
+  const rl = await checkRateLimitDistributed(`admin:foods:u:${auth.user.id}`, 30, 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Rate limit exceeded." },
+      { status: 429, headers: { ...NO_STORE, "Retry-After": String(rl.retryAfterSec) } }
+    );
+  }
+
   const url = new URL(req.url);
   const id = (url.searchParams.get("id") || "").trim();
   if (!SAFE_FOOD_ID.test(id)) {
@@ -179,6 +197,7 @@ export async function DELETE(req: Request) {
     if (rows.length === 0) {
       return NextResponse.json({ error: "Food entry not found." }, { status: 404, headers: NO_STORE });
     }
+    invalidateFoodCatalogCache();
     return NextResponse.json({ ok: true, id: rows[0].id }, { headers: NO_STORE });
   } catch {
     return NextResponse.json({ error: "Failed to delete food entry." }, { status: 500, headers: NO_STORE });

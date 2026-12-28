@@ -46,13 +46,16 @@ test.describe("Mizan AI 2.0 — 12 Core E2E User Journeys & Error States", () =>
     await page.getByRole("button", { name: /Create Account|إنشاء الحساب/ }).click();
     await page.waitForURL("**/");
 
-    // J4: Complete Profile
+    // J4: Complete Sports & Nutrition Profile
     await page.goto("/profile");
-    await page.getByLabel(/Age|العمر/).fill("27");
-    await page.getByLabel(/Height|الطول/).fill("176");
-    await page.getByLabel(/Weight|الوزن/).fill("78");
+    await page.locator("#profile-age").fill("27");
+    await page.locator("#profile-height").fill("176");
+    await page.locator("#profile-weight").fill("78");
+    await page.locator("#profile-primary-sport").selectOption("football");
+    await page.locator("#profile-goal").selectOption("performance");
     await page.getByRole("button", { name: /Save Profile|حفظ التعديلات/ }).click();
     await expect(page.getByRole("status")).toBeVisible();
+    await expect(page.getByRole("tablist")).toBeVisible();
 
     // J5, J6, J7, J8: Log meal via API/UI, check totals, view history, edit & delete authorized meal
     await page.goto("/");
@@ -75,9 +78,9 @@ test.describe("Mizan AI 2.0 — 12 Core E2E User Journeys & Error States", () =>
 
     // J8: Edit meal inline
     await page.getByRole("button", { name: /Edit Boiled Chicken Breast|تعديل Boiled Chicken Breast/ }).click();
-    await page.getByLabel(/Calories|السعرات/).fill("320");
+    await page.getByRole("spinbutton", { name: /^(Calories|السعرات)$/ }).fill("320");
     await page.getByRole("button", { name: /Save meal edit|حفظ تعديل الوجبة/ }).click();
-    await expect(page.getByText(/320 kcal/)).toBeVisible();
+    await expect(page.getByText(/320 kcal · P 58g/)).toBeVisible();
 
     // J8: Delete meal
     await page.getByRole("button", { name: /Delete Boiled Chicken Breast|حذف Boiled Chicken Breast/ }).click();
@@ -96,14 +99,79 @@ test.describe("Mizan AI 2.0 — 12 Core E2E User Journeys & Error States", () =>
 
     // J11: Unauthorized user attempts admin access -> blocked
     await page.goto("/admin");
-    await expect(page.getByRole("alert")).toContainText(/Access Denied|Admin Only/i);
+    await expect(page.locator("main").getByRole("alert")).toContainText(/Access Denied|Admin Only/i);
     const adminApiRes = await page.request.get("/api/admin/overview");
     expect(adminApiRes.status()).toBe(403);
 
-    // J12: User logs out
+    // J13: Daily Activity Flame Progression (0/4 -> 4/4), Streak, Achievement, Undo & Concurrency Idempotency
+    await page.goto("/activity");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    const actOrigin = new URL(page.url()).origin;
+    const todayDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Beirut" }).format(new Date());
+
+    // Concurrent duplicate submission for same category -> idempotent (single row, 1/4)
+    const [dupA, dupB] = await Promise.all([
+      page.request.post("/api/activities", {
+        headers: { Origin: actOrigin },
+        data: {
+          activityDate: todayDate,
+          category: "sport_training",
+          activityType: "Football Training",
+          durationMinutes: 60,
+          intensity: "high",
+        },
+      }),
+      page.request.post("/api/activities", {
+        headers: { Origin: actOrigin },
+        data: {
+          activityDate: todayDate,
+          category: "sport_training",
+          activityType: "Football Training",
+          durationMinutes: 60,
+          intensity: "high",
+        },
+      }),
+    ]);
+    expect(dupA.status()).toBe(200);
+    expect(dupB.status()).toBe(200);
+    const afterDup = await dupB.json();
+    expect(afterDup.todaySummary.completedCount).toBe(1);
+
+    // Complete remaining 3 goals -> reaches 4/4, increments streak to 1, unlocks first_full_day
+    for (const cat of ["strength", "cardio", "daily_movement"]) {
+      const r = await page.request.post("/api/activities", {
+        headers: { Origin: actOrigin },
+        data: {
+          activityDate: todayDate,
+          category: cat,
+          activityType: cat,
+          durationMinutes: 30,
+          intensity: "moderate",
+        },
+      });
+      expect(r.status()).toBe(200);
+    }
+
+    await page.reload();
+    await expect(page.getByText("4 / 4")).toBeVisible();
+    const actCheck = await (await page.request.get(`/api/activities?date=${todayDate}`)).json();
+    expect(actCheck.streak.currentStreak).toBe(1);
+    expect(actCheck.achievements.find((a: { code: string; unlocked: boolean }) => a.code === "first_full_day")?.unlocked).toBe(true);
+
+    // Undo one activity -> drops to 3/4 cleanly
+    const undoRes = await page.request.delete(`/api/activities?date=${todayDate}&category=cardio`, {
+      headers: { Origin: actOrigin },
+    });
+    expect(undoRes.status()).toBe(200);
+    const afterUndo = await undoRes.json();
+    expect(afterUndo.todaySummary.completedCount).toBe(3);
+
+    // J12: User logs out & verify /api/activities enforces 401 when unauthenticated
     await page.goto("/");
     await page.getByRole("button", { name: /Sign Out|خروج/ }).click();
     await page.waitForURL("**/sign-in");
+    const unauthAct = await page.request.get("/api/activities");
+    expect(unauthAct.status()).toBe(401);
   });
 
   test("J10: Admin manages food database entries (requires ADMIN_EMAIL/ADMIN_PASSWORD in staging)", async ({ page }) => {

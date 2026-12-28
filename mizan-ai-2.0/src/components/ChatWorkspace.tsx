@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useLocale } from "@/lib/i18n/LocaleContext";
 import { ChatSidebar, type ConversationItem } from "./ChatSidebar";
 import { NutritionPanel, type DashboardData } from "./NutritionPanel";
 import { NutritionCard, type StructuredCardData } from "./NutritionCards";
 import { MizanLogo } from "./MizanLogo";
+import type { ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
 import {
   Send,
   PanelLeft,
@@ -20,6 +21,7 @@ import {
 
 interface ChatMessage {
   id: string;
+  clientKey?: string;
   role: "user" | "assistant";
   content: string;
   structuredCard?: StructuredCardData | null;
@@ -34,6 +36,7 @@ const EMPTY_DASHBOARD: DashboardData = {
 
 export function ChatWorkspace() {
   const { locale, isRtl, toggleLocale } = useLocale();
+  const prefersReducedMotion = useReducedMotion();
   const [user, setUser] = useState<{ id: string; name: string; email: string; role: string } | null>(null);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
@@ -46,6 +49,7 @@ export function ChatWorkspace() {
   const [showAuthGate, setShowAuthGate] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [busyActivityCategory, setBusyActivityCategory] = useState<string | null>(null);
 
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -53,14 +57,49 @@ export function ChatWorkspace() {
   const [mobileRight, setMobileRight] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   async function refreshDashboard() {
     try {
-      const today = new Date().toISOString().slice(0, 10);
-      const res = await fetch(`/api/dashboard?date=${today}`);
+      const res = await fetch("/api/dashboard");
       if (res.ok) setDashboard(await res.json());
     } catch {
       // ignore transient network fetch errors on passive refresh
+    }
+  }
+
+  async function handleToggleActivity(goal: ActivityGoalConfig, currentlyCompleted: boolean) {
+    if (!user || busyActivityCategory) return;
+    setBusyActivityCategory(goal.category);
+    setActionError(null);
+    try {
+      const date = dashboard.activity?.date || dashboard.date || new Date().toISOString().slice(0, 10);
+      const res = currentlyCompleted
+        ? await fetch(
+            `/api/activities?date=${encodeURIComponent(date)}&category=${encodeURIComponent(goal.category)}`,
+            { method: "DELETE" }
+          )
+        : await fetch("/api/activities", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              activityDate: date,
+              category: goal.category,
+              activityType: isRtl ? goal.labelAr : goal.labelEn,
+              durationMinutes: goal.targetMinutes,
+              intensity: "moderate",
+              isRecovery: false,
+            }),
+          });
+      if (res.ok) {
+        await refreshDashboard();
+      } else {
+        setActionError(isRtl ? "تعذر تحديث النشاط اليومي." : "Failed to update daily activity.");
+      }
+    } catch {
+      setActionError(isRtl ? "تعذر الاتصال لتحديث النشاط." : "Network error updating activity.");
+    } finally {
+      setBusyActivityCategory(null);
     }
   }
 
@@ -81,16 +120,28 @@ export function ChatWorkspace() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         setUser(d?.user ?? null);
-        if (d?.user) setGuestRemaining(null);
+        if (d?.user) {
+          setGuestRemaining(null);
+          refreshDashboard();
+          refreshConversations();
+        }
       })
       .catch(() => {});
-    refreshDashboard();
-    refreshConversations();
   }, []);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, sending]);
+    bottomRef.current?.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "end",
+    });
+  }, [messages, sending, prefersReducedMotion]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+  }, [input]);
 
   useEffect(() => {
     if (!showAuthGate) return;
@@ -185,7 +236,10 @@ export function ChatWorkspace() {
     const tempId = `temp_${Date.now()}`;
     setInput("");
     setActionError(null);
-    setMessages((prev) => [...prev, { id: tempId, role: "user", content: text }]);
+    setMessages((prev) => [
+      ...prev,
+      { id: tempId, clientKey: tempId, role: "user", content: text },
+    ]);
     setSending(true);
 
     try {
@@ -233,7 +287,7 @@ export function ChatWorkspace() {
 
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== tempId),
-        data.userMessage,
+        { ...data.userMessage, clientKey: tempId },
         data.assistantMessage,
       ]);
     } catch {
@@ -270,7 +324,7 @@ export function ChatWorkspace() {
     <div className="flex h-screen w-full overflow-hidden bg-white">
       {/* Desktop Left Sidebar */}
       {leftOpen && (
-        <div className="hidden md:block w-64 shrink-0 h-full">
+        <div className="hidden md:block w-64 shrink-0 h-full mizan-surface-enter">
           <ChatSidebar
             isRtl={isRtl}
             toggleLocale={toggleLocale}
@@ -290,8 +344,8 @@ export function ChatWorkspace() {
 
       {/* Mobile Left Drawer */}
       {mobileLeft && (
-        <div className="fixed inset-0 z-50 flex md:hidden bg-black/30">
-          <div className="w-72 h-full bg-off-white shadow-xl">
+        <div className="fixed inset-0 z-50 flex md:hidden bg-black/30 transition-opacity duration-200">
+          <div className="w-72 h-full bg-off-white shadow-xl mizan-surface-enter">
             <ChatSidebar
               isRtl={isRtl}
               toggleLocale={toggleLocale}
@@ -313,14 +367,18 @@ export function ChatWorkspace() {
       )}
 
       {/* Center Conversation Area */}
-      <main className="flex flex-1 flex-col min-w-0 h-full">
+      <main className="mizan-chat-atmosphere flex flex-1 flex-col min-w-0 h-full overflow-hidden">
+        {/* Subtle Ambient Gradient Layers (decorative only, GPU-accelerated) */}
+        <div aria-hidden="true" className="mizan-ambient-orb-primary" />
+        <div aria-hidden="true" className="mizan-ambient-orb-warm" />
+
         {/* Top Bar */}
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-border-warm bg-white px-4">
+        <header className="relative z-10 flex h-14 shrink-0 items-center justify-between border-b border-border-warm/80 bg-white/85 backdrop-blur-[6px] px-4 transition-colors duration-200">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setLeftOpen((v) => !v)}
-              className="hidden md:flex rounded-lg p-1.5 text-dark-green/80 hover:bg-off-white cursor-pointer"
+              className="hidden md:flex rounded-lg p-1.5 text-dark-green/80 hover:bg-off-white hover:text-dark-green active:scale-95 transition duration-150 cursor-pointer"
               aria-label={isRtl ? "إظهار أو إخفاء القائمة الجانبية" : "Toggle sidebar"}
               title={isRtl ? "القائمة الجانبية" : "Toggle Sidebar"}
             >
@@ -330,7 +388,7 @@ export function ChatWorkspace() {
               type="button"
               onClick={() => setMobileLeft(true)}
               aria-label={isRtl ? "فتح القائمة الجانبية" : "Open sidebar"}
-              className="md:hidden rounded-lg p-1.5 text-dark-green/80 hover:bg-off-white cursor-pointer"
+              className="md:hidden rounded-lg p-1.5 text-dark-green/80 hover:bg-off-white active:scale-95 transition duration-150 cursor-pointer"
             >
               <PanelLeft className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -345,7 +403,7 @@ export function ChatWorkspace() {
               <button
                 type="button"
                 onClick={() => setShowAuthGate(true)}
-                className="rounded-full border border-accent-orange/30 bg-accent-orange/10 px-3 py-1 text-xs font-bold text-accent-orange-hover cursor-pointer"
+                className="rounded-full border border-accent-orange/30 bg-accent-orange/10 px-3 py-1 text-xs font-bold text-accent-orange-hover hover:bg-accent-orange/15 active:scale-[0.98] transition duration-150 cursor-pointer"
               >
                 {isRtl
                   ? `تجربة مجانية: متبقي ${guestRemaining} أسئلة`
@@ -355,7 +413,7 @@ export function ChatWorkspace() {
             <button
               type="button"
               onClick={() => setRightOpen((v) => !v)}
-              className="hidden lg:flex rounded-lg p-1.5 text-dark-green/80 hover:bg-off-white cursor-pointer"
+              className="hidden lg:flex rounded-lg p-1.5 text-dark-green/80 hover:bg-off-white hover:text-dark-green active:scale-95 transition duration-150 cursor-pointer"
               aria-label={isRtl ? "إظهار أو إخفاء لوحة التغذية" : "Toggle nutrition panel"}
               title={isRtl ? "لوحة التغذية" : "Toggle Nutrition Panel"}
             >
@@ -365,7 +423,7 @@ export function ChatWorkspace() {
               type="button"
               onClick={() => setMobileRight(true)}
               aria-label={isRtl ? "فتح ملخص السعرات اليومي" : "Open daily nutrition summary"}
-              className="lg:hidden rounded-lg border border-border-warm bg-off-white px-2.5 py-1 text-xs font-bold text-primary-green cursor-pointer"
+              className="lg:hidden rounded-lg border border-border-warm bg-off-white px-2.5 py-1 text-xs font-bold text-primary-green hover:bg-white active:scale-95 transition duration-150 cursor-pointer"
             >
               {dashboard.consumed.calories} kcal
             </button>
@@ -375,7 +433,7 @@ export function ChatWorkspace() {
         {actionError && (
           <div
             role="alert"
-            className="mx-4 mt-2 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-800"
+            className="mizan-surface-enter relative z-10 mx-4 mt-2 flex items-center justify-between rounded-xl border border-red-200 bg-red-50/95 px-3.5 py-2 text-xs font-semibold text-red-800 shadow-xs"
           >
             <span>{actionError}</span>
             <button
@@ -389,19 +447,23 @@ export function ChatWorkspace() {
         )}
 
         {/* Messages / Welcome Area */}
-        <div className="flex-1 overflow-y-auto px-4 py-6">
+        <div className="relative z-10 flex-1 overflow-y-auto px-4 py-6">
           <div className="mx-auto max-w-3xl">
             {messages.length === 0 ? (
               <motion.div
-                initial={{ opacity: 0, y: 12 }}
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
                 className="py-10 text-center space-y-6"
               >
                 <div className="mx-auto flex justify-center">
-                  <MizanLogo size={54} className="shadow-md rounded-2xl" />
+                  <MizanLogo
+                    size={54}
+                    className="shadow-md rounded-2xl ring-1 ring-primary-green/10 transition-transform duration-300 hover:scale-[1.03]"
+                  />
                 </div>
                 <div className="space-y-2">
-                  <h1 className="text-2xl sm:text-3xl font-extrabold text-dark-green">
+                  <h1 className="text-2xl sm:text-3xl font-extrabold text-dark-green tracking-tight">
                     {isRtl
                       ? `أهلاً بك في ميزان${user ? ` يا ${user.name}` : ""}!`
                       : `Welcome to Mizan${user ? `, ${user.name}` : ""}!`}
@@ -419,7 +481,7 @@ export function ChatWorkspace() {
                       key={idx}
                       type="button"
                       onClick={() => sendMessage(p)}
-                      className="rounded-2xl border border-border-warm bg-off-white p-3.5 text-xs font-semibold text-dark-green hover:border-primary-green/50 hover:bg-white transition cursor-pointer"
+                      className="rounded-2xl border border-border-warm/90 bg-white/90 p-3.5 text-xs font-semibold text-dark-green shadow-[0_1px_2px_rgba(15,61,38,0.03)] hover:border-primary-green/45 hover:bg-white hover:-translate-y-0.5 hover:shadow-[0_6px_18px_-8px_rgba(15,61,38,0.14)] active:translate-y-0 transition-all duration-200 cursor-pointer"
                     >
                       {p}
                     </button>
@@ -428,66 +490,91 @@ export function ChatWorkspace() {
               </motion.div>
             ) : (
               <div className="space-y-5" aria-live="polite">
-                <AnimatePresence initial={false}>
-                  {messages.map((m) => (
-                    <motion.div
-                      key={m.id}
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
+                {messages.map((m) => (
+                  <div
+                    key={m.clientKey || m.id}
+                    className={`flex ${
+                      m.role === "user"
+                        ? "justify-end mizan-msg-user"
+                        : "justify-start mizan-msg-assistant"
+                    }`}
+                  >
+                    <div
+                      className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed transition-shadow duration-200 ${
+                        m.role === "user"
+                          ? "bg-dark-green text-white shadow-[0_4px_14px_-4px_rgba(15,61,38,0.28)]"
+                          : "border border-border-warm/90 bg-white/95 text-dark-green shadow-[0_2px_10px_-4px_rgba(15,61,38,0.08)]"
+                      }`}
                     >
-                      <div
-                        className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-                          m.role === "user"
-                            ? "bg-dark-green text-white"
-                            : "border border-border-warm bg-white text-dark-green shadow-xs"
-                        }`}
-                      >
-                        <p className="whitespace-pre-wrap">{m.content}</p>
+                      <p className="whitespace-pre-wrap">{m.content}</p>
 
-                        {m.role === "assistant" && m.structuredCard && (
-                          <NutritionCard
-                            card={m.structuredCard}
-                            messageId={m.id}
-                            isRtl={isRtl}
-                            isAuthenticated={Boolean(user)}
-                            onMealLogged={refreshDashboard}
-                            onRequireAuth={() => setShowAuthGate(true)}
-                          />
-                        )}
+                      {m.role === "assistant" && m.structuredCard && (
+                        <NutritionCard
+                          card={m.structuredCard}
+                          messageId={m.id}
+                          isRtl={isRtl}
+                          isAuthenticated={Boolean(user)}
+                          onMealLogged={refreshDashboard}
+                          onRequireAuth={() => setShowAuthGate(true)}
+                        />
+                      )}
 
-                        {m.role === "assistant" && (
-                          <div className="mt-2 flex items-center gap-2 pt-1 border-t border-border-warm/60">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard?.writeText(m.content);
-                                setCopiedId(m.id);
-                                setTimeout(() => setCopiedId(null), 1500);
-                              }}
-                              className="inline-flex items-center gap-1 text-xs text-dark-green/75 hover:text-primary-green cursor-pointer"
-                            >
-                              {copiedId === m.id ? (
-                                <Check className="h-3 w-3" aria-hidden="true" />
-                              ) : (
-                                <Copy className="h-3 w-3" aria-hidden="true" />
-                              )}
-                              {isRtl ? "نسخ" : "Copy"}
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </motion.div>
-                  ))}
-                </AnimatePresence>
-
-                {sending && (
-                  <div className="flex justify-start" role="status">
-                    <div className="rounded-2xl border border-border-warm bg-off-white px-4 py-3 text-xs font-semibold text-primary-green animate-pulse">
-                      {isRtl ? "ميزان يحلّل المعلومات الغذائية..." : "Mizan is analyzing nutrition data..."}
+                      {m.role === "assistant" && (
+                        <div className="mt-2 flex items-center gap-2 pt-1.5 border-t border-border-warm/60">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(m.content);
+                              setCopiedId(m.id);
+                              setTimeout(() => setCopiedId(null), 1500);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-dark-green/75 hover:bg-off-white hover:text-primary-green active:scale-95 transition duration-150 cursor-pointer"
+                          >
+                            {copiedId === m.id ? (
+                              <Check className="h-3 w-3 text-primary-green" aria-hidden="true" />
+                            ) : (
+                              <Copy className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {copiedId === m.id
+                              ? isRtl
+                                ? "تم النسخ"
+                                : "Copied"
+                              : isRtl
+                                ? "نسخ"
+                                : "Copy"}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
-                )}
+                ))}
+
+                <AnimatePresence>
+                  {sending && (
+                    <motion.div
+                      key="mizan-thinking-indicator"
+                      initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={prefersReducedMotion ? undefined : { opacity: 0, y: -4 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                      className="flex justify-start"
+                      role="status"
+                    >
+                      <div className="inline-flex items-center gap-2.5 rounded-2xl border border-border-warm/90 bg-white/95 px-4 py-3 text-xs font-semibold text-dark-green shadow-[0_2px_10px_-4px_rgba(15,61,38,0.08)]">
+                        <span className="inline-flex items-center gap-1" aria-hidden="true">
+                          <span className="mizan-thinking-dot" />
+                          <span className="mizan-thinking-dot" />
+                          <span className="mizan-thinking-dot" />
+                        </span>
+                        <span className="text-primary-green">
+                          {isRtl
+                            ? "ميزان يحلّل المعلومات الغذائية..."
+                            : "Mizan is analyzing nutrition data..."}
+                        </span>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
                 <div ref={bottomRef} />
               </div>
             )}
@@ -495,15 +582,16 @@ export function ChatWorkspace() {
         </div>
 
         {/* Message Composer */}
-        <div className="shrink-0 border-t border-border-warm bg-white p-3 sm:p-4">
+        <div className="relative z-10 shrink-0 border-t border-border-warm/60 bg-white/90 backdrop-blur-[6px] px-3 pt-3 pb-5 sm:px-4 sm:pt-3.5 sm:pb-6">
           <form
             onSubmit={(e) => {
               e.preventDefault();
               sendMessage();
             }}
-            className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-border-warm bg-off-white p-2 focus-within:border-primary-green transition"
+            className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-border-warm bg-off-white/95 p-2 shadow-[0_2px_10px_-4px_rgba(15,61,38,0.08)] focus-within:border-primary-green/75 focus-within:bg-white focus-within:ring-2 focus-within:ring-primary-green/15 focus-within:shadow-[0_8px_24px_-10px_rgba(15,61,38,0.16)] transition-all duration-200 ease-out"
           >
             <textarea
+              ref={textareaRef}
               rows={1}
               aria-label={isRtl ? "رسالتك إلى مساعد ميزان" : "Message to Mizan AI"}
               value={input}
@@ -524,37 +612,46 @@ export function ChatWorkspace() {
             <button
               type="submit"
               disabled={sending || !input.trim()}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-orange text-white hover:bg-accent-orange-hover disabled:opacity-45 transition cursor-pointer"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-orange text-white shadow-xs hover:bg-accent-orange-hover hover:scale-[1.03] active:scale-[0.95] disabled:scale-100 disabled:shadow-none disabled:opacity-45 transition-all duration-150 cursor-pointer"
               aria-label={isRtl ? "إرسال الرسالة" : "Send message"}
             >
-              <Send className="h-4 w-4" aria-hidden="true" />
+              <Send className={`h-4 w-4 ${isRtl ? "-scale-x-100" : ""}`} aria-hidden="true" />
             </button>
           </form>
+          <p className="mx-auto mt-2.5 max-w-3xl text-center text-[11px] font-medium text-dark-green/80">
+            {isRtl
+              ? "ميزان — رفيقك الذكي لتغذية متوازنة وأداء رياضي أدق كل يوم · التقديرات إرشادية ولا تغني عن استشارة الطبيب"
+              : "Mizan — Your intelligent companion for balanced nutrition & athletic performance · Guidance only, not medical advice"}
+          </p>
         </div>
       </main>
 
       {/* Desktop Right Contextual Panel */}
       {rightOpen && (
-        <div className="hidden lg:block w-80 shrink-0 h-full">
+        <div className="hidden lg:block w-80 shrink-0 h-full mizan-surface-enter">
           <NutritionPanel
             data={dashboard}
             isRtl={isRtl}
             onDeleteMeal={handleDeleteMeal}
             onEditMeal={handleEditMeal}
+            onToggleActivity={handleToggleActivity}
+            busyActivityCategory={busyActivityCategory}
           />
         </div>
       )}
 
       {/* Mobile Right Drawer */}
       {mobileRight && (
-        <div className="fixed inset-0 z-50 flex justify-end lg:hidden bg-black/30">
+        <div className="fixed inset-0 z-50 flex justify-end lg:hidden bg-black/30 transition-opacity duration-200">
           <div className="flex-1" onClick={() => setMobileRight(false)} />
-          <div className="w-80 h-full bg-off-white shadow-xl">
+          <div className="w-80 h-full bg-off-white shadow-xl mizan-surface-enter">
             <NutritionPanel
               data={dashboard}
               isRtl={isRtl}
               onDeleteMeal={handleDeleteMeal}
               onEditMeal={handleEditMeal}
+              onToggleActivity={handleToggleActivity}
+              busyActivityCategory={busyActivityCategory}
               onCloseMobile={() => setMobileRight(false)}
             />
           </div>
@@ -569,7 +666,7 @@ export function ChatWorkspace() {
           aria-labelledby="auth-gate-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
         >
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-xl space-y-4 text-center">
+          <div className="mizan-surface-enter w-full max-w-md rounded-3xl bg-white p-6 shadow-xl space-y-4 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-orange/15 text-accent-orange">
               <Lock className="h-6 w-6" aria-hidden="true" />
             </div>

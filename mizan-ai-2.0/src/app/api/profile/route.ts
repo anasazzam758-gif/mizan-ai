@@ -9,24 +9,40 @@ import {
   invalidateAllUserSessions,
 } from "@/lib/auth/session";
 import { calculateDailyTargets } from "@/lib/nutrition/calculator";
+import { SPORT_IDS, type ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
+import { ACTIVITY_CATEGORIES } from "@/lib/activity/activity-engine";
 import { verifySameOrigin } from "@/lib/security/csrf";
 import { checkRateLimitDistributed } from "@/lib/security/rate-limit";
 import { sanitizeUntrustedData } from "@/lib/security/prompt-guard";
+import { getOrLoadUserCache, invalidateUserReadCaches } from "@/lib/cache/user-cache";
 
 const NO_STORE = { "Cache-Control": "no-store, private" };
+
+const activityGoalSchema = z.object({
+  category: z.enum(ACTIVITY_CATEGORIES),
+  labelEn: z.string().trim().min(1).max(80),
+  labelAr: z.string().trim().min(1).max(80),
+  targetMinutes: z.number().int().min(5).max(240),
+});
 
 const profileSchema = z.object({
   age: z.number().int().min(12).max(100),
   sex: z.enum(["male", "female", "other"]),
   heightCm: z.number().finite().min(100).max(250),
   weightKg: z.number().finite().min(30).max(300),
-  goal: z.enum(["weight_loss", "maintain", "muscle_gain", "healthy_eating"]),
+  targetWeightKg: z.number().finite().min(30).max(300).optional().nullable(),
+  goal: z.enum(["weight_loss", "maintain", "muscle_gain", "healthy_eating", "performance"]),
   activityLevel: z.enum(["sedentary", "light", "moderate", "active", "very_active"]),
+  primarySport: z.enum(SPORT_IDS).optional().default("general_fitness"),
+  secondarySports: z.array(z.enum(SPORT_IDS)).max(5).optional().default([]),
+  trainingIntensity: z.enum(["low", "moderate", "high"]).optional().default("moderate"),
+  timezone: z.string().trim().min(2).max(64).optional().default("Asia/Beirut"),
+  activityGoals: z.array(activityGoalSchema).length(4).optional().nullable(),
   exerciseFrequency: z.number().int().min(0).max(14).optional().nullable(),
   exerciseType: z.string().max(100).optional().nullable(),
   sleepHours: z.number().finite().min(2).max(16).optional().nullable(),
   dietaryPreferences: z.string().max(300).optional().nullable(),
-  customCalorieTarget: z.number().int().min(1200).max(5000).optional().nullable(),
+  customCalorieTarget: z.number().int().min(1200).max(5500).optional().nullable(),
 });
 
 export async function GET() {
@@ -34,13 +50,16 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
 
   try {
-    const [profile] = await db
-      .select()
-      .from(userProfiles)
-      .where(eq(userProfiles.userId, user.id))
-      .limit(1);
+    const profile = await getOrLoadUserCache(user.id, "profile", 10_000, async () => {
+      const [p] = await db
+        .select()
+        .from(userProfiles)
+        .where(eq(userProfiles.userId, user.id))
+        .limit(1);
+      return p ?? null;
+    });
 
-    return NextResponse.json({ user, profile: profile ?? null }, { headers: NO_STORE });
+    return NextResponse.json({ user, profile }, { headers: NO_STORE });
   } catch {
     return NextResponse.json({ error: "Failed to load profile." }, { status: 500, headers: NO_STORE });
   }
@@ -82,12 +101,27 @@ export async function PUT(req: Request) {
       weightKg: d.weightKg,
       activityLevel: d.activityLevel,
       goal: d.goal,
+      primarySport: d.primarySport,
+      trainingIntensity: d.trainingIntensity,
+      exerciseFrequency: d.exerciseFrequency,
+      customCalorieTarget: d.customCalorieTarget,
     });
 
-    const finalCalories = d.customCalorieTarget ?? targets.dailyCalorieTarget;
+    const finalCalories = targets.dailyCalorieTarget;
     const cleanExerciseType = d.exerciseType ? sanitizeUntrustedData(d.exerciseType, 100) : null;
     const cleanDietPrefs = d.dietaryPreferences
       ? sanitizeUntrustedData(d.dietaryPreferences, 300)
+      : null;
+    const cleanSecondarySports = Array.from(
+      new Set((d.secondarySports || []).filter((s) => s !== d.primarySport))
+    ).slice(0, 5);
+    const cleanActivityGoals: ActivityGoalConfig[] | null = d.activityGoals
+      ? d.activityGoals.map((g) => ({
+          category: g.category,
+          labelEn: sanitizeUntrustedData(g.labelEn, 80) || g.category,
+          labelAr: sanitizeUntrustedData(g.labelAr, 80) || g.category,
+          targetMinutes: g.targetMinutes,
+        }))
       : null;
 
     const [saved] = await db
@@ -98,8 +132,14 @@ export async function PUT(req: Request) {
         sex: d.sex,
         heightCm: d.heightCm,
         weightKg: d.weightKg,
+        targetWeightKg: d.targetWeightKg ?? null,
         goal: d.goal,
         activityLevel: d.activityLevel,
+        primarySport: d.primarySport,
+        secondarySports: cleanSecondarySports,
+        trainingIntensity: d.trainingIntensity,
+        timezone: d.timezone,
+        activityGoals: cleanActivityGoals,
         exerciseFrequency: d.exerciseFrequency ?? null,
         exerciseType: cleanExerciseType,
         sleepHours: d.sleepHours ?? null,
@@ -118,8 +158,14 @@ export async function PUT(req: Request) {
           sex: d.sex,
           heightCm: d.heightCm,
           weightKg: d.weightKg,
+          targetWeightKg: d.targetWeightKg ?? null,
           goal: d.goal,
           activityLevel: d.activityLevel,
+          primarySport: d.primarySport,
+          secondarySports: cleanSecondarySports,
+          trainingIntensity: d.trainingIntensity,
+          timezone: d.timezone,
+          ...(d.activityGoals !== undefined ? { activityGoals: cleanActivityGoals } : {}),
           exerciseFrequency: d.exerciseFrequency ?? null,
           exerciseType: cleanExerciseType,
           sleepHours: d.sleepHours ?? null,
@@ -134,6 +180,7 @@ export async function PUT(req: Request) {
       })
       .returning();
 
+    invalidateUserReadCaches(user.id);
     return NextResponse.json({ profile: saved, calculated: targets }, { headers: NO_STORE });
   } catch {
     return NextResponse.json({ error: "Failed to save profile." }, { status: 500, headers: NO_STORE });
@@ -156,6 +203,7 @@ export async function DELETE(req: Request) {
   }
 
   try {
+    invalidateUserReadCaches(user.id);
     await invalidateAllUserSessions(user.id);
     await db.delete(users).where(eq(users.id, user.id));
     await destroySession();
