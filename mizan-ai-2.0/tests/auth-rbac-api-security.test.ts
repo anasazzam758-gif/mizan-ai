@@ -123,6 +123,43 @@ describe("Phase 1-4: Security Controls, CSRF, Host Injection & Rate Limiting", (
     expect(origin).toBe("https://mizan-ai.app");
   });
 
+  it("accepts Vercel production domain (VERCEL_PROJECT_PRODUCTION_URL) even when VERCEL_URL is a hash deployment URL or NEXT_PUBLIC_APP_URL is localhost, while rejecting evil origins", () => {
+    const prevVercel = process.env.VERCEL;
+    const prevProd = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    const prevUrl = process.env.VERCEL_URL;
+    const prevAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+    try {
+      process.env.VERCEL = "1";
+      process.env.NEXT_PUBLIC_APP_URL = "http://localhost:3000";
+      process.env.VERCEL_PROJECT_PRODUCTION_URL = "mizan-ai-2-0.vercel.app";
+      process.env.VERCEL_URL = "mizan-ai-2-0-6efic25de-anasazzam758-gif.vercel.app";
+
+      const prodReq = new Request("https://mizan-ai-2-0.vercel.app/api/chat", {
+        method: "POST",
+        headers: {
+          host: "mizan-ai-2-0.vercel.app",
+          origin: "https://mizan-ai-2-0.vercel.app",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      expect(verifySameOrigin(prodReq)).toBe(true);
+
+      const evilReq = new Request("https://mizan-ai-2-0.vercel.app/api/chat", {
+        method: "POST",
+        headers: {
+          host: "mizan-ai-2-0.vercel.app",
+          origin: "https://evil.attacker.com",
+        },
+      });
+      expect(verifySameOrigin(evilReq)).toBe(false);
+    } finally {
+      process.env.VERCEL = prevVercel;
+      process.env.VERCEL_PROJECT_PRODUCTION_URL = prevProd;
+      process.env.VERCEL_URL = prevUrl;
+      process.env.NEXT_PUBLIC_APP_URL = prevAppUrl;
+    }
+  });
+
   it("allows localhost origins for local development/testing", () => {
     const req = new Request("http://localhost:3000/api/chat", {
       headers: { host: "localhost:3000" },
