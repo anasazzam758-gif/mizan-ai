@@ -7,6 +7,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { verifySameOrigin } from "@/lib/security/csrf";
 import { checkRateLimitDistributed } from "@/lib/security/rate-limit";
 import { invalidateUserReadCaches } from "@/lib/cache/user-cache";
+import { syncDailyFlameSummarySafe } from "@/lib/activity/flame-summary";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_STORE = { "Cache-Control": "no-store, private" };
@@ -92,6 +93,9 @@ export async function PATCH(
     if (!updated) {
       return NextResponse.json({ error: "Meal not found" }, { status: 404, headers: NO_STORE });
     }
+    if (updated.loggedDate) {
+      await syncDailyFlameSummarySafe(user.id, updated.loggedDate);
+    }
     invalidateUserReadCaches(user.id);
     return NextResponse.json({ meal: updated }, { headers: NO_STORE });
   } catch {
@@ -126,10 +130,13 @@ export async function DELETE(
     const deleted = await db
       .delete(meals)
       .where(and(eq(meals.id, id), eq(meals.userId, user.id)))
-      .returning({ id: meals.id });
+      .returning({ id: meals.id, loggedDate: meals.loggedDate });
 
     if (deleted.length === 0) {
       return NextResponse.json({ error: "Meal not found" }, { status: 404, headers: NO_STORE });
+    }
+    if (deleted[0].loggedDate) {
+      await syncDailyFlameSummarySafe(user.id, deleted[0].loggedDate);
     }
     invalidateUserReadCaches(user.id);
     return NextResponse.json({ ok: true }, { headers: NO_STORE });

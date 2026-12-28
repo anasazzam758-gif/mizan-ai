@@ -1,9 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { Flame, Check, Trophy, Dumbbell, Footprints, HeartPulse, Sparkles } from "lucide-react";
+import {
+  Flame,
+  Check,
+  Trophy,
+  Dumbbell,
+  Footprints,
+  HeartPulse,
+  Sparkles,
+  Beef,
+  Wheat,
+  Droplets,
+} from "lucide-react";
 import type { ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
-import type { ActivityCategory } from "@/lib/activity/activity-engine";
+import {
+  getFlameMotivation,
+  type ActivityCategory,
+  type FlameRingItem,
+} from "@/lib/activity/activity-engine";
 
 export interface ActivitySummaryWidgetData {
   date: string;
@@ -14,6 +29,10 @@ export interface ActivitySummaryWidgetData {
   currentStreak: number;
   longestStreak: number;
   completedCategories: string[];
+  completedWorkoutCategories?: string[];
+  rings?: FlameRingItem[];
+  motivationEn?: string;
+  motivationAr?: string;
   goals: ActivityGoalConfig[];
 }
 
@@ -25,7 +44,7 @@ interface Props {
   onToggleCategory?: (goal: ActivityGoalConfig, currentlyCompleted: boolean) => void;
 }
 
-function getCategoryIcon(category: ActivityCategory) {
+function getWorkoutIcon(category: ActivityCategory) {
   switch (category) {
     case "sport_training":
       return Trophy;
@@ -38,6 +57,19 @@ function getCategoryIcon(category: ActivityCategory) {
   }
 }
 
+function getRingIcon(id: FlameRingItem["id"]) {
+  switch (id) {
+    case "workout":
+      return Trophy;
+    case "protein":
+      return Beef;
+    case "carbs":
+      return Wheat;
+    case "fat":
+      return Droplets;
+  }
+}
+
 export function ActivityFlameWidget({
   activity,
   isRtl,
@@ -46,23 +78,54 @@ export function ActivityFlameWidget({
   onToggleCategory,
 }: Props) {
   const stage = Math.min(4, Math.max(0, activity.completedCount));
-  const completedSet = new Set(activity.completedCategories);
+  const completedWorkouts = new Set(activity.completedWorkoutCategories ?? []);
 
-  const stageLabel = isRtl
-    ? [
-        "ابدأ أول نشاط لإشعال اللهب",
-        "البداية ممتازة! اللهب بدأ بالتوهّج",
-        "نصف الطريق! اللهب يزداد سطوعاً",
-        "اقتربت جداً! نشاط واحد ويكتمل يومك",
-        "يوم نشاط مكتمل 4/4! أبدعت",
-      ][stage]
-    : [
-        "Complete your first goal to spark the flame",
-        "Great start! Your flame is glowing",
-        "Halfway there! Flame is getting brighter",
-        "Almost there! One more goal for a full day",
-        "Full activity day complete (4/4)!",
-      ][stage];
+  const fallbackMotivation = getFlameMotivation(stage);
+  const motivationText = isRtl
+    ? activity.motivationAr || fallbackMotivation.ar
+    : activity.motivationEn || fallbackMotivation.en;
+
+  const rings: FlameRingItem[] =
+    activity.rings && activity.rings.length === 4
+      ? activity.rings
+      : [
+          {
+            id: "workout",
+            labelEn: "Daily Activity",
+            labelAr: "النشاط البدني",
+            completed: completedWorkouts.size > 0,
+            progressTextEn: completedWorkouts.size > 0 ? `${completedWorkouts.size} done ✓` : "Pick 1 of 4",
+            progressTextAr: completedWorkouts.size > 0 ? `تم ${completedWorkouts.size} ✓` : "اختر 1 من 4",
+            pct: completedWorkouts.size > 0 ? 100 : 0,
+          },
+          {
+            id: "protein",
+            labelEn: "Protein Goal",
+            labelAr: "هدف البروتين",
+            completed: activity.completedCategories.includes("protein"),
+            progressTextEn: "Auto from meals",
+            progressTextAr: "تلقائي من الوجبات",
+            pct: activity.completedCategories.includes("protein") ? 100 : 0,
+          },
+          {
+            id: "carbs",
+            labelEn: "Carbs Goal",
+            labelAr: "هدف الكارب",
+            completed: activity.completedCategories.includes("carbs"),
+            progressTextEn: "Auto from meals",
+            progressTextAr: "تلقائي من الوجبات",
+            pct: activity.completedCategories.includes("carbs") ? 100 : 0,
+          },
+          {
+            id: "fat",
+            labelEn: "Fat Goal",
+            labelAr: "هدف الدهون",
+            completed: activity.completedCategories.includes("fat"),
+            progressTextEn: "Auto from meals",
+            progressTextAr: "تلقائي من الوجبات",
+            pct: activity.completedCategories.includes("fat") ? 100 : 0,
+          },
+        ];
 
   const flameFill =
     stage === 0
@@ -71,8 +134,6 @@ export function ActivityFlameWidget({
       ? "text-amber-500"
       : stage === 2
       ? "text-accent-orange-vivid"
-      : stage === 3
-      ? "text-accent-orange"
       : "text-accent-orange";
 
   const flameBg =
@@ -86,47 +147,33 @@ export function ActivityFlameWidget({
       ? "bg-orange-100/80 border-orange-300"
       : "bg-gradient-to-br from-orange-100 via-amber-50 to-emerald-50 border-accent-orange/50 shadow-sm";
 
-  const leftGoals = activity.goals.slice(0, 2);
-  const rightGoals = activity.goals.slice(2, 4);
+  const leftRings = rings.slice(0, 2);
+  const rightRings = rings.slice(2, 4);
 
-  const renderCircleButton = (goal: ActivityGoalConfig) => {
-    const done = completedSet.has(goal.category);
-    const Icon = getCategoryIcon(goal.category);
-    const label = isRtl ? goal.labelAr : goal.labelEn;
-    const isBusy = busyCategory === goal.category;
+  const renderRingTile = (ring: FlameRingItem) => {
+    const Icon = getRingIcon(ring.id);
+    const label = isRtl ? ring.labelAr : ring.labelEn;
+    const progressText = isRtl ? ring.progressTextAr : ring.progressTextEn;
 
     return (
-      <button
-        key={goal.category}
-        type="button"
-        disabled={isBusy || !onToggleCategory}
-        aria-pressed={done}
-        aria-label={
-          done
-            ? isRtl
-              ? `إلغاء إكمال ${label}`
-              : `Undo ${label}`
-            : isRtl
-            ? `تسجيل إكمال ${label}`
-            : `Mark ${label} completed`
-        }
-        onClick={() => onToggleCategory?.(goal, done)}
-        className={`group flex flex-col items-center gap-1 rounded-2xl border p-2 text-center transition-all duration-200 cursor-pointer disabled:opacity-60 ${
-          done
+      <div
+        key={ring.id}
+        className={`flex flex-col items-center gap-1 rounded-2xl border text-center transition-all duration-200 ${
+          ring.completed
             ? "border-primary-green bg-primary-green/10 text-dark-green shadow-xs"
-            : "border-border-warm bg-white text-dark-green/80 hover:border-primary-green/50 hover:bg-off-white"
+            : "border-border-warm bg-white text-dark-green/85"
         } ${compact ? "w-full py-2 px-1.5" : "w-full p-3"}`}
       >
         <span
           className={`flex items-center justify-center rounded-full border transition-all duration-200 ${
             compact ? "h-8 w-8" : "h-10 w-10"
           } ${
-            done
+            ring.completed
               ? "border-primary-green bg-primary-green text-white scale-105"
-              : "border-border-warm bg-off-white text-dark-green/70 group-hover:border-primary-green/50"
+              : "border-border-warm bg-off-white text-dark-green/75"
           }`}
         >
-          {done ? (
+          {ring.completed ? (
             <Check className={compact ? "h-4 w-4" : "h-5 w-5"} aria-hidden="true" />
           ) : (
             <Icon className={compact ? "h-3.5 w-3.5" : "h-4 w-4"} aria-hidden="true" />
@@ -139,22 +186,16 @@ export function ActivityFlameWidget({
         >
           {label}
         </span>
-        {!compact && (
-          <span className="text-[11px] font-semibold text-dark-green/80 tabular-nums">
-            {done
-              ? isRtl
-                ? "مكتمل ✓"
-                : "Done ✓"
-              : `${goal.targetMinutes} ${isRtl ? "د" : "min"}`}
-          </span>
-        )}
-      </button>
+        <span className="text-[10px] font-semibold text-dark-green/80 tabular-nums">
+          {progressText}
+        </span>
+      </div>
     );
   };
 
   return (
     <section
-      aria-label={isRtl ? "تقدم النشاط اليومي واللهب" : "Daily activity progress and flame"}
+      aria-label={isRtl ? "تقدم النشاط والماكروز واللهب اليومي" : "Daily flame progress: activity and macros"}
       className={`rounded-2xl border border-border-warm bg-white ${
         compact ? "p-3" : "p-5 sm:p-6"
       }`}
@@ -163,7 +204,7 @@ export function ActivityFlameWidget({
         <div className="flex items-center gap-1.5">
           <Flame className="h-4 w-4 text-accent-orange" aria-hidden="true" />
           <h3 className={`font-extrabold text-dark-green ${compact ? "text-xs" : "text-base"}`}>
-            {isRtl ? "النشاط اليومي" : "Daily Activity"}
+            {isRtl ? "أهداف اليوم واللهب" : "Daily Flame Goals"}
           </h3>
         </div>
         <div className="flex items-center gap-2">
@@ -185,9 +226,9 @@ export function ActivityFlameWidget({
         </div>
       </div>
 
-      {/* Central Flame Surrounded by 4 Activity Circles */}
+      {/* Central Flame Surrounded by 4 Goals: 1 Activity + Protein + Carbs + Fat */}
       <div className="grid grid-cols-3 items-center gap-2 sm:gap-3">
-        <div className="space-y-2">{leftGoals.map(renderCircleButton)}</div>
+        <div className="space-y-2">{leftRings.map(renderRingTile)}</div>
 
         <div className="flex flex-col items-center justify-center text-center py-1">
           <div className="relative flex items-center justify-center">
@@ -220,25 +261,85 @@ export function ActivityFlameWidget({
           </p>
         </div>
 
-        <div className="space-y-2">{rightGoals.map(renderCircleButton)}</div>
+        <div className="space-y-2">{rightRings.map(renderRingTile)}</div>
       </div>
 
-      {/* Status & 4/4 Celebration Banner */}
+      {/* Motivational Status Banner (AR / EN according to active locale) */}
       <div
         role="status"
-        className={`mt-3 rounded-xl px-3 py-2 text-center font-semibold ${
+        className={`mt-3 rounded-xl px-3 py-2 text-center font-bold leading-snug ${
           compact ? "text-[11px]" : "text-xs"
         } ${
           stage === 4
             ? "border border-primary-green/35 bg-primary-green/10 text-dark-green"
+            : stage >= 1
+            ? "border border-accent-orange/30 bg-orange-50/70 text-dark-green"
             : "bg-off-white text-dark-green/80"
         }`}
       >
-        {stage === 4 && (
+        {stage >= 1 && (
           <Sparkles className="inline-block me-1.5 h-3.5 w-3.5 text-accent-orange" aria-hidden="true" />
         )}
-        {stageLabel}
+        {motivationText}
       </div>
+
+      {/* Quick 1-of-4 Physical Activity Picker */}
+      {onToggleCategory && activity.goals.length > 0 && (
+        <div className="mt-3 pt-3 border-t border-border-warm space-y-2">
+          <p className="text-[11px] font-bold text-dark-green/80">
+            {isRtl
+              ? "اختر أي نشاط واحد اليوم لتفعيل دائرة النشاط (1/4):"
+              : "Pick any 1 activity today to complete the Activity ring (1/4):"}
+          </p>
+          <div className="grid grid-cols-2 gap-1.5">
+            {activity.goals.map((goal) => {
+              const done = completedWorkouts.has(goal.category);
+              const Icon = getWorkoutIcon(goal.category);
+              const label = isRtl ? goal.labelAr : goal.labelEn;
+              const isBusy = busyCategory === goal.category;
+
+              return (
+                <button
+                  key={goal.category}
+                  type="button"
+                  disabled={isBusy}
+                  aria-pressed={done}
+                  aria-label={
+                    done
+                      ? isRtl
+                        ? `إلغاء إكمال ${label}`
+                        : `Undo ${label}`
+                      : isRtl
+                      ? `تسجيل إكمال ${label}`
+                      : `Mark ${label} completed`
+                  }
+                  onClick={() => onToggleCategory(goal, done)}
+                  className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-start transition cursor-pointer disabled:opacity-60 ${
+                    done
+                      ? "border-primary-green bg-primary-green/10 text-dark-green font-bold"
+                      : "border-border-warm bg-off-white text-dark-green/85 hover:border-primary-green/50 hover:bg-white font-semibold"
+                  } ${compact ? "text-[10px]" : "text-xs"}`}
+                >
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                      done
+                        ? "bg-primary-green text-white"
+                        : "bg-white border border-border-warm text-dark-green/75"
+                    }`}
+                  >
+                    {done ? (
+                      <Check className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <Icon className="h-3 w-3" aria-hidden="true" />
+                    )}
+                  </span>
+                  <span className="truncate">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

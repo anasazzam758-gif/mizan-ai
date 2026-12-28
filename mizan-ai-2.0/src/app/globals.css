@@ -47,16 +47,32 @@ body {
   position: relative;
   isolation: isolate;
   background: linear-gradient(
-    165deg,
+    130deg,
     #ffffff 0%,
-    #f9fcf9 48%,
-    #f6faf7 78%,
-    #fdfaf6 100%
+    #eef8f2 24%,
+    #fff6ed 52%,
+    #f2faf5 76%,
+    #fff2e5 100%
   );
+  background-size: 240% 240%;
+  animation: mizan-bg-shimmer 22s ease-in-out infinite alternate;
+}
+
+@keyframes mizan-bg-shimmer {
+  0% {
+    background-position: 0% 20%;
+  }
+  50% {
+    background-position: 85% 65%;
+  }
+  100% {
+    background-position: 25% 100%;
+  }
 }
 
 .mizan-ambient-orb-primary,
-.mizan-ambient-orb-warm {
+.mizan-ambient-orb-warm,
+.mizan-ambient-orb-accent {
   position: absolute;
   pointer-events: none;
   border-radius: 9999px;
@@ -65,61 +81,204 @@ body {
 }
 
 .mizan-ambient-orb-primary {
-  top: -14%;
-  inset-inline-start: -8%;
-  width: min(68vw, 680px);
-  height: min(68vw, 680px);
+  top: -16%;
+  inset-inline-start: -10%;
+  width: min(74vw, 760px);
+  height: min(74vw, 760px);
   background: radial-gradient(
     circle at center,
-    rgba(30, 122, 76, 0.075) 0%,
-    rgba(30, 122, 76, 0.03) 42%,
+    rgba(30, 122, 76, 0.18) 0%,
+    rgba(30, 122, 76, 0.08) 40%,
     rgba(30, 122, 76, 0) 72%
   );
-  animation: mizan-orb-drift-a 28s ease-in-out infinite alternate;
+  animation: mizan-orb-drift-a 24s ease-in-out infinite alternate;
 }
 
 .mizan-ambient-orb-warm {
   bottom: -18%;
   inset-inline-end: -10%;
-  width: min(62vw, 620px);
-  height: min(62vw, 620px);
+  width: min(72vw, 740px);
+  height: min(72vw, 740px);
   background: radial-gradient(
     circle at center,
-    rgba(249, 115, 22, 0.055) 0%,
-    rgba(194, 65, 12, 0.022) 44%,
+    rgba(249, 115, 22, 0.2) 0%,
+    rgba(194, 65, 12, 0.09) 42%,
     rgba(194, 65, 12, 0) 74%
   );
-  animation: mizan-orb-drift-b 34s ease-in-out infinite alternate;
+  animation: mizan-orb-drift-b 26s ease-in-out infinite alternate;
+}
+
+.mizan-ambient-orb-accent {
+  top: 28%;
+  inset-inline-end: 18%;
+  width: min(52vw, 520px);
+  height: min(52vw, 520px);
+  background: radial-gradient(
+    circle at center,
+    rgba(249, 115, 22, 0.12) 0%,
+    rgba(30, 122, 76, 0.08) 46%,
+    rgba(249, 115, 22, 0) 74%
+  );
+  animation: mizan-orb-drift-c 30s ease-in-out infinite alternate;
 }
 
 @keyframes mizan-orb-drift-a {
   0% {
     transform: translate3d(0%, 0%, 0) scale(1);
-    opacity: 0.85;
+    opacity: 0.9;
   }
   50% {
-    transform: translate3d(6%, 4%, 0) scale(1.06);
+    transform: translate3d(8%, 6%, 0) scale(1.08);
     opacity: 1;
   }
   100% {
-    transform: translate3d(2%, 9%, 0) scale(0.98);
-    opacity: 0.9;
+    transform: translate3d(3%, 11%, 0) scale(0.98);
+    opacity: 0.92;
   }
 }
 
 @keyframes mizan-orb-drift-b {
   0% {
     transform: translate3d(0%, 0%, 0) scale(1);
-    opacity: 0.8;
+    opacity: 0.88;
   }
   50% {
-    transform: translate3d(-5%, -4%, 0) scale(1.07);
+    transform: translate3d(-7%, -6%, 0) scale(1.1);
     opacity: 1;
   }
   100% {
-    transform: translate3d(-2%, -8%, 0) scale(0.97);
-    opacity: 0.85;
+    transform: translate3d(-3%, -10%, 0) scale(0.97);
+    opacity: 0.9;
   }
+}
+
+@keyframes mizan-orb-drift-c {
+  0% {
+    transform: translate3d(0%, 0%, 0) scale(0.96);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(-8%, 7%, 0) scale(1.08);
+    opacity: 0.96;
+  }
+  100% {
+    transform: translate3d(6%, -5%, 0) scale(1);
+    opacity: 0.8;
+  }
+}
+
+/* ============================================================
+   Floating Cloud Prompt Marquee (Desktop Horizontal + Mobile Vertical)
+   Pauses gracefully on hover/focus; disabled under reduced-motion
+   ============================================================ */
+
+.mizan-cloud-mask-x {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 8%,
+    #000 92%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 8%,
+    #000 92%,
+    transparent 100%
+  );
+}
+
+.mizan-cloud-mask-y {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 12%,
+    #000 88%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 12%,
+    #000 88%,
+    transparent 100%
+  );
+}
+
+@keyframes mizan-cloud-scroll-left {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes mizan-cloud-scroll-right {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mizan-cloud-scroll-up {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, -50%, 0);
+  }
+}
+
+@keyframes mizan-cloud-bob {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+.mizan-cloud-track-left {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: mizan-cloud-scroll-left 38s linear infinite;
+}
+
+.mizan-cloud-track-right {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: mizan-cloud-scroll-right 44s linear infinite;
+}
+
+.mizan-cloud-track-up {
+  display: flex;
+  flex-direction: column;
+  will-change: transform;
+  animation: mizan-cloud-scroll-up 24s linear infinite;
+}
+
+.mizan-cloud-pause:hover .mizan-cloud-track-left,
+.mizan-cloud-pause:hover .mizan-cloud-track-right,
+.mizan-cloud-pause:hover .mizan-cloud-track-up,
+.mizan-cloud-pause:focus-within .mizan-cloud-track-left,
+.mizan-cloud-pause:focus-within .mizan-cloud-track-right,
+.mizan-cloud-pause:focus-within .mizan-cloud-track-up {
+  animation-play-state: paused;
+}
+
+.mizan-cloud-pill {
+  animation: mizan-cloud-bob 6s ease-in-out infinite;
+}
+
+.mizan-cloud-pill:nth-child(even) {
+  animation-delay: 2.2s;
 }
 
 /* Message entrance animations (run once per stable key; never restart on token updates) */
@@ -278,8 +437,14 @@ body {
     scroll-behavior: auto;
   }
 
+  .mizan-chat-atmosphere,
   .mizan-ambient-orb-primary,
   .mizan-ambient-orb-warm,
+  .mizan-ambient-orb-accent,
+  .mizan-cloud-track-left,
+  .mizan-cloud-track-right,
+  .mizan-cloud-track-up,
+  .mizan-cloud-pill,
   .mizan-msg-user,
   .mizan-msg-assistant,
   .mizan-surface-enter,

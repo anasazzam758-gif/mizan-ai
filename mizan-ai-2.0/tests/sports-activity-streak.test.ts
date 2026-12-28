@@ -9,6 +9,7 @@ import {
 import {
   computeStreakStats,
   buildChallengesProgress,
+  evaluateDailyFlameRings,
   evaluateEligibleAchievements,
   getLocalDateString,
   shiftDateString,
@@ -404,6 +405,66 @@ describe("Phase 3, 4, 5 & 6 — Streak Engine, Timezones, Challenges & Achieveme
       "streak_30",
       "consistent_nutrition_week",
     ]);
+  });
+
+  it("progresses flame rings 0/4 -> 1/4 (any 1 activity) -> 2/4 (protein) -> 3/4 (carbs) -> 4/4 (fat) with AR/EN motivational messages", () => {
+    const targets = { protein: 160, carbs: 300, fat: 80 };
+
+    const s0 = evaluateDailyFlameRings({
+      completedWorkoutCategories: [],
+      consumed: { protein: 0, carbs: 0, fat: 0 },
+      targets,
+    });
+    expect(s0.completedCount).toBe(0);
+    expect(s0.allGoalsCompleted).toBe(false);
+
+    // Completing ANY 1 activity (or even 2 activities) fills the Activity ring -> 1/4
+    const s1 = evaluateDailyFlameRings({
+      completedWorkoutCategories: ["cardio"],
+      consumed: { protein: 50, carbs: 100, fat: 20 },
+      targets,
+    });
+    expect(s1.completedCount).toBe(1);
+    expect(s1.completedRingIds).toEqual(["workout"]);
+    expect(s1.motivationAr).toContain("عشت يا بطل");
+    expect(s1.motivationEn).toMatch(/champ/i);
+
+    const s1MultipleWorkouts = evaluateDailyFlameRings({
+      completedWorkoutCategories: ["cardio", "strength"],
+      consumed: { protein: 50, carbs: 100, fat: 20 },
+      targets,
+    });
+    expect(s1MultipleWorkouts.completedCount).toBe(1);
+
+    // Reaching Protein target -> 2/4
+    const s2 = evaluateDailyFlameRings({
+      completedWorkoutCategories: ["cardio"],
+      consumed: { protein: 162, carbs: 150, fat: 30 },
+      targets,
+    });
+    expect(s2.completedCount).toBe(2);
+    expect(s2.completedRingIds).toEqual(["workout", "protein"]);
+    expect(s2.motivationAr).toContain("يا بطل");
+
+    // Reaching Carbs target -> 3/4
+    const s3 = evaluateDailyFlameRings({
+      completedWorkoutCategories: ["cardio"],
+      consumed: { protein: 162, carbs: 305, fat: 40 },
+      targets,
+    });
+    expect(s3.completedCount).toBe(3);
+    expect(s3.completedRingIds).toEqual(["workout", "protein", "carbs"]);
+
+    // Reaching Fat target -> 4/4 full flame
+    const s4 = evaluateDailyFlameRings({
+      completedWorkoutCategories: ["cardio"],
+      consumed: { protein: 162, carbs: 305, fat: 82 },
+      targets,
+    });
+    expect(s4.completedCount).toBe(4);
+    expect(s4.allGoalsCompleted).toBe(true);
+    expect(s4.completionPct).toBe(100);
+    expect(s4.motivationAr).toContain("عشت يا بطل");
   });
 });
 

@@ -7,6 +7,7 @@ import { getOrLoadUserCache } from "@/lib/cache/user-cache";
 import { getDefaultActivityGoalsForSport, type ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
 import {
   computeStreakStats,
+  evaluateDailyFlameRings,
   getLocalDateString,
   shiftDateString,
   type DailySummaryRecord,
@@ -113,21 +114,42 @@ export async function GET(req: Request) {
         fat: Math.max(0, round1(consumed.fat - targets.fat)),
       };
 
-      const summaries: DailySummaryRecord[] = summaryRows.map((r) => ({
-        activityDate: r.activityDate,
-        completedCategories: Array.isArray(r.completedCategories)
-          ? (r.completedCategories as string[])
-          : [],
-        completedCount: r.completedCount,
-        totalGoals: r.totalGoals,
-        completionPct: r.completionPct,
-        allGoalsCompleted: r.allGoalsCompleted,
-        qualifiesForStreak: r.qualifiesForStreak,
-        isRecoveryDay: r.isRecoveryDay,
-      }));
+      const flame = evaluateDailyFlameRings({
+        completedWorkoutCategories: todayActivities.map((a) => a.category),
+        consumed,
+        targets,
+      });
+
+      const liveTodaySummary: DailySummaryRecord = {
+        activityDate: effectiveDate,
+        completedCategories: flame.completedRingIds,
+        completedCount: flame.completedCount,
+        totalGoals: 4,
+        completionPct: flame.completionPct,
+        allGoalsCompleted: flame.allGoalsCompleted,
+        qualifiesForStreak: flame.allGoalsCompleted,
+        isRecoveryDay:
+          todayActivities.length > 0 && todayActivities.every((a) => a.isRecovery),
+      };
+
+      const summaries: DailySummaryRecord[] = [
+        ...summaryRows
+          .filter((r) => r.activityDate !== effectiveDate)
+          .map((r) => ({
+            activityDate: r.activityDate,
+            completedCategories: Array.isArray(r.completedCategories)
+              ? (r.completedCategories as string[])
+              : [],
+            completedCount: r.completedCount,
+            totalGoals: r.totalGoals,
+            completionPct: r.completionPct,
+            allGoalsCompleted: r.allGoalsCompleted,
+            qualifiesForStreak: r.qualifiesForStreak,
+            isRecoveryDay: r.isRecoveryDay,
+          })),
+        liveTodaySummary,
+      ];
       const streak = computeStreakStats(summaries, effectiveDate, 30);
-      const completedCategories = Array.from(new Set(todayActivities.map((a) => a.category)));
-      const completedCount = Math.min(4, completedCategories.length);
 
       const goals: ActivityGoalConfig[] =
         profile && Array.isArray(profile.activityGoals) && profile.activityGoals.length === 4
@@ -150,13 +172,17 @@ export async function GET(req: Request) {
         },
         activity: {
           date: effectiveDate,
-          completedCount,
+          completedCount: flame.completedCount,
           totalGoals: 4,
-          completionPct: Math.round((completedCount / 4) * 100),
-          allGoalsCompleted: completedCount >= 4,
+          completionPct: flame.completionPct,
+          allGoalsCompleted: flame.allGoalsCompleted,
           currentStreak: streak.currentStreak,
           longestStreak: streak.longestStreak,
-          completedCategories,
+          completedCategories: flame.completedRingIds,
+          completedWorkoutCategories: flame.completedWorkoutCategories,
+          rings: flame.rings,
+          motivationEn: flame.motivationEn,
+          motivationAr: flame.motivationAr,
           goals,
           items: todayActivities,
         },

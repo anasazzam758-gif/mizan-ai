@@ -10,6 +10,7 @@ import { getFoodById } from "@/lib/nutrition/food-engine";
 import { scaleNutrients } from "@/lib/nutrition/calculator";
 import { invalidateUserReadCaches } from "@/lib/cache/user-cache";
 import { getLocalDateString } from "@/lib/activity/activity-engine";
+import { syncDailyFlameSummarySafe } from "@/lib/activity/flame-summary";
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const NO_STORE = { "Cache-Control": "no-store, private" };
@@ -162,6 +163,7 @@ export async function POST(req: Request) {
       })
       .returning();
 
+    await syncDailyFlameSummarySafe(user.id, loggedDate);
     invalidateUserReadCaches(user.id);
     return NextResponse.json({ meal: created }, { status: 201, headers: NO_STORE });
   } catch {

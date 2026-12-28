@@ -9,6 +9,151 @@ export const ACTIVITY_CATEGORIES = [
 
 export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number];
 
+export const FLAME_RING_IDS = ["workout", "protein", "carbs", "fat"] as const;
+export type FlameRingId = (typeof FLAME_RING_IDS)[number];
+
+export interface FlameRingItem {
+  id: FlameRingId;
+  labelEn: string;
+  labelAr: string;
+  completed: boolean;
+  progressTextEn: string;
+  progressTextAr: string;
+  pct: number;
+}
+
+export interface DailyFlameProgress {
+  rings: FlameRingItem[];
+  completedRingIds: FlameRingId[];
+  completedCount: number;
+  totalGoals: 4;
+  completionPct: number;
+  allGoalsCompleted: boolean;
+  hasAnyWorkout: boolean;
+  completedWorkoutCategories: string[];
+  motivationEn: string;
+  motivationAr: string;
+}
+
+export function getFlameMotivation(stage: number): { en: string; ar: string } {
+  const s = Math.min(4, Math.max(0, stage));
+  const messages: Record<number, { en: string; ar: string }> = {
+    0: {
+      en: "Complete 1 activity or log your meals to spark the flame!",
+      ar: "أنجز نشاطاً واحداً أو سجّل وجباتك لإشعال اللهب اليوم!",
+    },
+    1: {
+      en: "Way to go, champ! 1/4 locked in — keep pushing!",
+      ar: "عشت يا بطل! أول هدف تم (1/4) — يلا كفّي الباقي!",
+    },
+    2: {
+      en: "You're crushing it, champ! Halfway there (2/4) — keep going!",
+      ar: "يا بطل! نص الطريق خلص (2/4) — عشت، يلا كفّي ولا توقف!",
+    },
+    3: {
+      en: "Beast mode, champ! 3/4 done — just one more to light the full flame!",
+      ar: "وحش يا بطل! (3/4) — ضايل هدف واحد ويكتمل يومك بالكامل!",
+    },
+    4: {
+      en: "Unstoppable champ! 4/4 complete today — your daily streak is locked in!",
+      ar: "عشت يا بطل! أتممت 4/4 اليوم (نشاط + بروتين + كارب + دهون) — سلسلتك شغالة!",
+    },
+  };
+  return messages[s];
+}
+
+/**
+ * Evaluates the 4 daily flame goals:
+ * 1) Any 1 of the 4 physical activities (sport_training, strength, cardio, daily_movement)
+ * 2) Reaching daily Protein target
+ * 3) Reaching daily Carbs target
+ * 4) Reaching daily Fat target
+ */
+export function evaluateDailyFlameRings(params: {
+  completedWorkoutCategories: string[];
+  consumed: { protein: number; carbs: number; fat: number };
+  targets: { protein: number; carbs: number; fat: number };
+}): DailyFlameProgress {
+  const uniqueWorkouts = Array.from(new Set(params.completedWorkoutCategories));
+  const hasAnyWorkout = uniqueWorkouts.length >= 1;
+
+  const pCons = Math.round(params.consumed.protein * 10) / 10;
+  const cCons = Math.round(params.consumed.carbs * 10) / 10;
+  const fCons = Math.round(params.consumed.fat * 10) / 10;
+
+  const pTgt = Math.max(1, Math.round(params.targets.protein));
+  const cTgt = Math.max(1, Math.round(params.targets.carbs));
+  const fTgt = Math.max(1, Math.round(params.targets.fat));
+
+  const proteinDone = Math.round(pCons) >= pTgt;
+  const carbsDone = Math.round(cCons) >= cTgt;
+  const fatDone = Math.round(fCons) >= fTgt;
+
+  const clampPct = (val: number, max: number) =>
+    Math.min(100, Math.round((Math.max(0, val) / Math.max(1, max)) * 100));
+
+  const rings: FlameRingItem[] = [
+    {
+      id: "workout",
+      labelEn: "Daily Activity",
+      labelAr: "النشاط البدني",
+      completed: hasAnyWorkout,
+      progressTextEn: hasAnyWorkout
+        ? `${uniqueWorkouts.length} done ✓`
+        : "Pick 1 of 4",
+      progressTextAr: hasAnyWorkout
+        ? `تم ${uniqueWorkouts.length} ✓`
+        : "اختر 1 من 4",
+      pct: hasAnyWorkout ? 100 : 0,
+    },
+    {
+      id: "protein",
+      labelEn: "Protein Goal",
+      labelAr: "هدف البروتين",
+      completed: proteinDone,
+      progressTextEn: `${Math.round(pCons)}g / ${pTgt}g`,
+      progressTextAr: `${Math.round(pCons)} / ${pTgt} غ`,
+      pct: clampPct(pCons, pTgt),
+    },
+    {
+      id: "carbs",
+      labelEn: "Carbs Goal",
+      labelAr: "هدف الكارب",
+      completed: carbsDone,
+      progressTextEn: `${Math.round(cCons)}g / ${cTgt}g`,
+      progressTextAr: `${Math.round(cCons)} / ${cTgt} غ`,
+      pct: clampPct(cCons, cTgt),
+    },
+    {
+      id: "fat",
+      labelEn: "Fat Goal",
+      labelAr: "هدف الدهون",
+      completed: fatDone,
+      progressTextEn: `${Math.round(fCons)}g / ${fTgt}g`,
+      progressTextAr: `${Math.round(fCons)} / ${fTgt} غ`,
+      pct: clampPct(fCons, fTgt),
+    },
+  ];
+
+  const completedRingIds = rings.filter((r) => r.completed).map((r) => r.id);
+  const completedCount = completedRingIds.length;
+  const completionPct = Math.round((completedCount / 4) * 100);
+  const motivation = getFlameMotivation(completedCount);
+
+  return {
+    rings,
+    completedRingIds,
+    completedCount,
+    totalGoals: 4,
+    completionPct,
+    allGoalsCompleted: completedCount >= 4,
+    hasAnyWorkout,
+    completedWorkoutCategories: uniqueWorkouts,
+    motivationEn: motivation.en,
+    motivationAr: motivation.ar,
+  };
+}
+
 export interface DailySummaryRecord {
   activityDate: string; // YYYY-MM-DD
   completedCategories: string[];
@@ -256,10 +401,10 @@ export function buildChallengesProgress(params: {
     {
       id: "daily_4_activities",
       scope: "daily",
-      titleEn: "Complete 4 Daily Activity Goals",
-      titleAr: "أكمل أهداف النشاط الأربعة اليوم",
-      descriptionEn: "Finish all 4 configured daily activity circles to light the full flame.",
-      descriptionAr: "أنجز دوائر النشاط الأربع لإشعال اللهب الكامل وتسجيل يوم سلسلة.",
+      titleEn: "Light the Full Daily Flame (4/4)",
+      titleAr: "أشعل اللهب الكامل اليوم (4/4)",
+      descriptionEn: "Complete 1 physical activity + hit your daily protein, carbs, and fat targets.",
+      descriptionAr: "أنجز نشاطاً بدنياً واحداً + كفّ احتياجك اليومي من البروتين والكارب والدهون.",
       current: params.todayCompletedCount,
       target: 4,
       completed: params.todayCompletedCount >= 4,

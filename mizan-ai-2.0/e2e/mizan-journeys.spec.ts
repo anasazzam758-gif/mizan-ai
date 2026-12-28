@@ -103,7 +103,7 @@ test.describe("Mizan AI 2.0 — 12 Core E2E User Journeys & Error States", () =>
     const adminApiRes = await page.request.get("/api/admin/overview");
     expect(adminApiRes.status()).toBe(403);
 
-    // J13: Daily Activity Flame Progression (0/4 -> 4/4), Streak, Achievement, Undo & Concurrency Idempotency
+    // J13: Daily Flame Progression (1 of 4 activities -> 1/4, + Protein -> 2/4, + Carbs -> 3/4, + Fat -> 4/4), Streak, Achievement, Undo & Concurrency Idempotency
     await page.goto("/activity");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     const actOrigin = new URL(page.url()).origin;
@@ -137,20 +137,21 @@ test.describe("Mizan AI 2.0 — 12 Core E2E User Journeys & Error States", () =>
     const afterDup = await dupB.json();
     expect(afterDup.todaySummary.completedCount).toBe(1);
 
-    // Complete remaining 3 goals -> reaches 4/4, increments streak to 1, unlocks first_full_day
-    for (const cat of ["strength", "cardio", "daily_movement"]) {
-      const r = await page.request.post("/api/activities", {
-        headers: { Origin: actOrigin },
-        data: {
-          activityDate: todayDate,
-          category: cat,
-          activityType: cat,
-          durationMinutes: 30,
-          intensity: "moderate",
-        },
-      });
-      expect(r.status()).toBe(200);
-    }
+    // Log meals covering Protein -> 2/4, Carbs -> 3/4, Fat -> 4/4 (full flame + streak = 1 + first_full_day)
+    const macroMealRes = await page.request.post("/api/meals", {
+      headers: { Origin: actOrigin },
+      data: {
+        name: "Athlete Full Macro Recovery Plan",
+        mealType: "dinner",
+        quantityGrams: 1000,
+        calories: 2950,
+        protein: 150,
+        carbs: 440,
+        fat: 85,
+        loggedDate: todayDate,
+      },
+    });
+    expect(macroMealRes.status()).toBe(201);
 
     await page.reload();
     await expect(page.getByText("4 / 4")).toBeVisible();
@@ -158,8 +159,8 @@ test.describe("Mizan AI 2.0 — 12 Core E2E User Journeys & Error States", () =>
     expect(actCheck.streak.currentStreak).toBe(1);
     expect(actCheck.achievements.find((a: { code: string; unlocked: boolean }) => a.code === "first_full_day")?.unlocked).toBe(true);
 
-    // Undo one activity -> drops to 3/4 cleanly
-    const undoRes = await page.request.delete(`/api/activities?date=${todayDate}&category=cardio`, {
+    // Undo the physical activity -> drops from 4/4 to 3/4 cleanly (macros still 3/4)
+    const undoRes = await page.request.delete(`/api/activities?date=${todayDate}&category=sport_training`, {
       headers: { Origin: actOrigin },
     });
     expect(undoRes.status()).toBe(200);

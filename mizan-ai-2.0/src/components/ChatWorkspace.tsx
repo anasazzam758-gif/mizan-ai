@@ -311,6 +311,7 @@ export function ChatWorkspace() {
         "كم سعرة في منقوشة زعتر؟",
         "كم دقيقة مشي أحتاج لحرق 300 سعرة تقريباً؟",
         "حلّل نظامي الغذائي اليوم وأعطني نصيحة للوجبة الجاية",
+        "شو أفضل وجبة بعد تمرين كرة القدم لتعويض البروتين والطاقة؟",
       ]
     : [
         "Help me set my nutrition goal and daily calorie target step by step",
@@ -318,7 +319,11 @@ export function ChatWorkspace() {
         "How many calories are in a thyme Manousheh?",
         "How long should I walk to burn approximately 300 calories?",
         "Analyze my daily nutrition today and suggest my next meal",
+        "What is the best post-workout meal after football training?",
       ];
+
+  const cloudRowOne = quickPrompts.slice(0, 3);
+  const cloudRowTwo = quickPrompts.slice(3, 6);
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-white">
@@ -371,6 +376,7 @@ export function ChatWorkspace() {
         {/* Subtle Ambient Gradient Layers (decorative only, GPU-accelerated) */}
         <div aria-hidden="true" className="mizan-ambient-orb-primary" />
         <div aria-hidden="true" className="mizan-ambient-orb-warm" />
+        <div aria-hidden="true" className="mizan-ambient-orb-accent" />
 
         {/* Top Bar */}
         <header className="relative z-10 flex h-14 shrink-0 items-center justify-between border-b border-border-warm/80 bg-white/85 backdrop-blur-[6px] px-4 transition-colors duration-200">
@@ -475,17 +481,99 @@ export function ChatWorkspace() {
                   </p>
                 </div>
 
-                <div className="grid gap-2.5 sm:grid-cols-2 text-start pt-2">
-                  {quickPrompts.map((p, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => sendMessage(p)}
-                      className="rounded-2xl border border-border-warm/90 bg-white/90 p-3.5 text-xs font-semibold text-dark-green shadow-[0_1px_2px_rgba(15,61,38,0.03)] hover:border-primary-green/45 hover:bg-white hover:-translate-y-0.5 hover:shadow-[0_6px_18px_-8px_rgba(15,61,38,0.14)] active:translate-y-0 transition-all duration-200 cursor-pointer"
+                {/* Floating Cloud Prompt Streams (Desktop: 2 horizontal opposite tracks; Mobile: vertical drift) */}
+                <div className="pt-3 space-y-3">
+                  {/* Desktop & Tablet Horizontal Cloud Tracks */}
+                  <div className="hidden sm:block space-y-3">
+                    <div
+                      dir="ltr"
+                      className="mizan-cloud-mask-x mizan-cloud-pause overflow-hidden py-1"
                     >
-                      {p}
-                    </button>
-                  ))}
+                      <div className="mizan-cloud-track-left gap-3">
+                        {[0, 1].map((dup) => (
+                          <div
+                            key={dup}
+                            aria-hidden={dup === 1 ? "true" : undefined}
+                            className="flex shrink-0 items-center gap-3 pe-3"
+                          >
+                            {cloudRowOne.map((p, idx) => (
+                              <button
+                                key={`${dup}-r1-${idx}`}
+                                type="button"
+                                tabIndex={dup === 1 ? -1 : 0}
+                                dir={isRtl ? "rtl" : "ltr"}
+                                onClick={() => sendMessage(p)}
+                                className="mizan-cloud-pill whitespace-nowrap rounded-full border border-border-warm/90 bg-white/92 backdrop-blur-[4px] px-4 py-2.5 text-xs font-semibold text-dark-green shadow-[0_4px_14px_-6px_rgba(15,61,38,0.14)] hover:border-accent-orange/50 hover:bg-white hover:shadow-[0_8px_20px_-6px_rgba(194,65,12,0.2)] transition-all duration-200 cursor-pointer"
+                              >
+                                <Sparkles className="inline-block me-1.5 h-3.5 w-3.5 text-accent-orange" aria-hidden="true" />
+                                {p}
+                              </button>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div
+                      dir="ltr"
+                      className="mizan-cloud-mask-x mizan-cloud-pause overflow-hidden py-1"
+                    >
+                      <div className="mizan-cloud-track-right gap-3">
+                        {[0, 1].map((dup) => (
+                          <div
+                            key={dup}
+                            aria-hidden={dup === 1 ? "true" : undefined}
+                            className="flex shrink-0 items-center gap-3 pe-3"
+                          >
+                            {cloudRowTwo.map((p, idx) => (
+                              <button
+                                key={`${dup}-r2-${idx}`}
+                                type="button"
+                                tabIndex={dup === 1 ? -1 : 0}
+                                dir={isRtl ? "rtl" : "ltr"}
+                                onClick={() => sendMessage(p)}
+                                className="mizan-cloud-pill whitespace-nowrap rounded-full border border-border-warm/90 bg-white/92 backdrop-blur-[4px] px-4 py-2.5 text-xs font-semibold text-dark-green shadow-[0_4px_14px_-6px_rgba(15,61,38,0.14)] hover:border-primary-green/55 hover:bg-white hover:shadow-[0_8px_20px_-6px_rgba(30,122,76,0.2)] transition-all duration-200 cursor-pointer"
+                              >
+                                <Sparkles className="inline-block me-1.5 h-3.5 w-3.5 text-primary-green" aria-hidden="true" />
+                                {p}
+                              </button>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Mobile Vertical Cloud Stream */}
+                  <div className="sm:hidden mizan-cloud-mask-y mizan-cloud-pause h-64 overflow-hidden px-1">
+                    <div className="mizan-cloud-track-up">
+                      {[0, 1].map((dup) => (
+                        <div
+                          key={dup}
+                          aria-hidden={dup === 1 ? "true" : undefined}
+                          className="flex flex-col gap-2.5 pb-2.5"
+                        >
+                          {quickPrompts.map((p, idx) => (
+                            <button
+                              key={`${dup}-m-${idx}`}
+                              type="button"
+                              tabIndex={dup === 1 ? -1 : 0}
+                              onClick={() => sendMessage(p)}
+                              className="w-full rounded-2xl border border-border-warm/90 bg-white/92 px-3.5 py-3 text-start text-xs font-semibold text-dark-green shadow-[0_4px_14px_-6px_rgba(15,61,38,0.12)] active:scale-[0.98] transition cursor-pointer"
+                            >
+                              <Sparkles
+                                className={`inline-block me-1.5 h-3.5 w-3.5 ${
+                                  idx % 2 === 0 ? "text-accent-orange" : "text-primary-green"
+                                }`}
+                                aria-hidden="true"
+                              />
+                              {p}
+                            </button>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </motion.div>
             ) : (

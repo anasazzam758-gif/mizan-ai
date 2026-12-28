@@ -7,7 +7,7 @@ import { useLocale } from "@/lib/i18n/LocaleContext";
 import { MizanLogo } from "@/components/MizanLogo";
 import { ActivityFlameWidget } from "@/components/ActivityFlameWidget";
 import { getSportDefinition, type ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
-import type { ChallengeItem, StreakStats } from "@/lib/activity/activity-engine";
+import type { ChallengeItem, DailyFlameProgress, StreakStats } from "@/lib/activity/activity-engine";
 import {
   Flame,
   Trophy,
@@ -45,6 +45,7 @@ interface ActivityApiPayload {
   timezone: string;
   primarySport: string;
   goals: ActivityGoalConfig[];
+  flame: DailyFlameProgress;
   todaySummary: {
     activityDate: string;
     completedCategories: string[];
@@ -149,9 +150,11 @@ export default function ActivityPage() {
       if (updated.newlyUnlocked?.length > 0) {
         setToastMsg(
           isRtl
-            ? "إنجاز جديد مفتوح! أحسنت الاستمرار!"
-            : "New achievement unlocked! Keep going!"
+            ? "عشت يا بطل! إنجاز جديد مفتوح — واصل التألق! 🏆🔥"
+            : "Unstoppable champ! New achievement unlocked! 🏆🔥"
         );
+      } else if (!currentlyCompleted) {
+        setToastMsg(isRtl ? updated.flame.motivationAr : updated.flame.motivationEn);
       }
     } catch {
       setErrorMsg(isRtl ? "تعذر الاتصال بالخادم." : "Network error updating activity.");
@@ -187,7 +190,7 @@ export default function ActivityPage() {
       }
       const updated: ActivityApiPayload = await res.json();
       setData(updated);
-      setToastMsg(isRtl ? "تم تسجيل النشاط بنجاح!" : "Activity logged successfully!");
+      setToastMsg(isRtl ? updated.flame.motivationAr : updated.flame.motivationEn);
     } catch {
       setErrorMsg(isRtl ? "تعذر الاتصال بالخادم." : "Network error logging activity.");
     } finally {
@@ -311,13 +314,17 @@ export default function ActivityPage() {
             <ActivityFlameWidget
               activity={{
                 date: data.date,
-                completedCount: data.todaySummary.completedCount,
-                totalGoals: data.todaySummary.totalGoals,
-                completionPct: data.todaySummary.completionPct,
-                allGoalsCompleted: data.todaySummary.allGoalsCompleted,
+                completedCount: data.flame.completedCount,
+                totalGoals: data.flame.totalGoals,
+                completionPct: data.flame.completionPct,
+                allGoalsCompleted: data.flame.allGoalsCompleted,
                 currentStreak: data.streak.currentStreak,
                 longestStreak: data.streak.longestStreak,
-                completedCategories: data.todaySummary.completedCategories,
+                completedCategories: data.flame.completedRingIds,
+                completedWorkoutCategories: data.flame.completedWorkoutCategories,
+                rings: data.flame.rings,
+                motivationEn: data.flame.motivationEn,
+                motivationAr: data.flame.motivationAr,
                 goals: data.goals,
               }}
               isRtl={isRtl}

@@ -10,7 +10,8 @@ import {
 } from "@/lib/auth/session";
 import { calculateDailyTargets } from "@/lib/nutrition/calculator";
 import { SPORT_IDS, type ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
-import { ACTIVITY_CATEGORIES } from "@/lib/activity/activity-engine";
+import { ACTIVITY_CATEGORIES, getLocalDateString } from "@/lib/activity/activity-engine";
+import { syncDailyFlameSummarySafe } from "@/lib/activity/flame-summary";
 import { verifySameOrigin } from "@/lib/security/csrf";
 import { checkRateLimitDistributed } from "@/lib/security/rate-limit";
 import { sanitizeUntrustedData } from "@/lib/security/prompt-guard";
@@ -180,6 +181,7 @@ export async function PUT(req: Request) {
       })
       .returning();
 
+    await syncDailyFlameSummarySafe(user.id, getLocalDateString(d.timezone));
     invalidateUserReadCaches(user.id);
     return NextResponse.json({ profile: saved, calculated: targets }, { headers: NO_STORE });
   } catch {

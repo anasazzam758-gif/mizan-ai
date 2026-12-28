@@ -23,11 +23,13 @@ import {
   ACHIEVEMENT_CATALOG,
   buildChallengesProgress,
   computeStreakStats,
+  evaluateDailyFlameRings,
   evaluateEligibleAchievements,
   getLocalDateString,
   shiftDateString,
   type DailySummaryRecord,
 } from "@/lib/activity/activity-engine";
+import { recomputeDailyFlameSummary } from "@/lib/activity/flame-summary";
 
 const NO_STORE = { "Cache-Control": "no-store, private" };
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -60,52 +62,6 @@ function mapSummaryRow(r: typeof dailyActivitySummaries.$inferSelect): DailySumm
     qualifiesForStreak: r.qualifiesForStreak,
     isRecoveryDay: r.isRecoveryDay,
   };
-}
-
-async function recomputeDaySummary(userId: string, activityDate: string) {
-  const rows = await db
-    .select()
-    .from(dailyActivities)
-    .where(and(eq(dailyActivities.userId, userId), eq(dailyActivities.activityDate, activityDate)));
-
-  const uniqueCats = Array.from(new Set(rows.map((r) => r.category)));
-  const totalGoals = 4;
-  const completedCount = Math.min(totalGoals, uniqueCats.length);
-  const completionPct = Math.round((completedCount / totalGoals) * 100);
-  const allGoalsCompleted = completedCount >= totalGoals;
-  const qualifiesForStreak = allGoalsCompleted;
-  const isRecoveryDay = rows.length > 0 && rows.every((r) => r.isRecovery);
-
-  const [saved] = await db
-    .insert(dailyActivitySummaries)
-    .values({
-      userId,
-      activityDate,
-      completedCategories: uniqueCats,
-      completedCount,
-      totalGoals,
-      completionPct,
-      allGoalsCompleted,
-      qualifiesForStreak,
-      isRecoveryDay,
-      updatedAt: new Date(),
-    })
-    .onConflictDoUpdate({
-      target: [dailyActivitySummaries.userId, dailyActivitySummaries.activityDate],
-      set: {
-        completedCategories: uniqueCats,
-        completedCount,
-        totalGoals,
-        completionPct,
-        allGoalsCompleted,
-        qualifiesForStreak,
-        isRecoveryDay,
-        updatedAt: new Date(),
-      },
-    })
-    .returning();
-
-  return mapSummaryRow(saved);
 }
 
 async function buildActivityPayload(userId: string, requestedDate?: string | null) {
@@ -145,13 +101,42 @@ async function buildActivityPayload(userId: string, requestedDate?: string | nul
     db.select().from(userAchievements).where(eq(userAchievements.userId, userId)),
   ]);
 
-  const summaries = summaryRows.map(mapSummaryRow);
-  const streak = computeStreakStats(summaries, todayDate, 30);
-
   const todayMeals = recentMeals.filter((m) => m.loggedDate === todayDate);
   const todayCalories = todayMeals.reduce((sum, m) => sum + Math.round(m.calories), 0);
   const todayProtein = todayMeals.reduce((sum, m) => sum + Number(m.protein || 0), 0);
+  const todayCarbs = todayMeals.reduce((sum, m) => sum + Number(m.carbs || 0), 0);
+  const todayFat = todayMeals.reduce((sum, m) => sum + Number(m.fat || 0), 0);
   const weeklyMealLoggedDays = new Set(recentMeals.map((m) => m.loggedDate)).size;
+
+  const targets = {
+    calories: profile?.dailyCalorieTarget ?? 2000,
+    protein: profile?.dailyProteinTarget ?? 130,
+    carbs: profile?.dailyCarbsTarget ?? 220,
+    fat: profile?.dailyFatTarget ?? 65,
+  };
+
+  const flame = evaluateDailyFlameRings({
+    completedWorkoutCategories: todayItems.map((i) => i.category),
+    consumed: { protein: todayProtein, carbs: todayCarbs, fat: todayFat },
+    targets,
+  });
+
+  const todaySummary: DailySummaryRecord = {
+    activityDate: todayDate,
+    completedCategories: flame.completedRingIds,
+    completedCount: flame.completedCount,
+    totalGoals: 4,
+    completionPct: flame.completionPct,
+    allGoalsCompleted: flame.allGoalsCompleted,
+    qualifiesForStreak: flame.allGoalsCompleted,
+    isRecoveryDay: todayItems.length > 0 && todayItems.every((i) => i.isRecovery),
+  };
+
+  const summaries = [
+    ...summaryRows.map(mapSummaryRow).filter((s) => s.activityDate !== todayDate),
+    todaySummary,
+  ];
+  const streak = computeStreakStats(summaries, todayDate, 30);
 
   const weeklyTrainingSessions = recentActivities.filter(
     (a) => a.category === "sport_training" || a.category === "strength" || a.category === "cardio"
@@ -160,17 +145,6 @@ async function buildActivityPayload(userId: string, requestedDate?: string | nul
     (a) => a.category === "sport_training"
   ).length;
 
-  const todaySummary = summaries.find((s) => s.activityDate === todayDate) ?? {
-    activityDate: todayDate,
-    completedCategories: todayItems.map((i) => i.category),
-    completedCount: Math.min(4, new Set(todayItems.map((i) => i.category)).size),
-    totalGoals: 4,
-    completionPct: Math.round((Math.min(4, new Set(todayItems.map((i) => i.category)).size) / 4) * 100),
-    allGoalsCompleted: new Set(todayItems.map((i) => i.category)).size >= 4,
-    qualifiesForStreak: new Set(todayItems.map((i) => i.category)).size >= 4,
-    isRecoveryDay: todayItems.length > 0 && todayItems.every((i) => i.isRecovery),
-  };
-
   const challenges = buildChallengesProgress({
     primarySport: profile?.primarySport,
     todayCompletedCount: todaySummary.completedCount,
@@ -178,8 +152,8 @@ async function buildActivityPayload(userId: string, requestedDate?: string | nul
     todayMealCount: todayMeals.length,
     todayCalories,
     todayProtein,
-    calorieTarget: profile?.dailyCalorieTarget ?? 2000,
-    proteinTarget: profile?.dailyProteinTarget ?? 130,
+    calorieTarget: targets.calories,
+    proteinTarget: targets.protein,
     weeklyTrainingSessions,
     weeklyFullActivityDays: streak.weeklyCompletedDays,
     weeklyMealLoggedDays,
@@ -229,6 +203,7 @@ async function buildActivityPayload(userId: string, requestedDate?: string | nul
     timezone: profile?.timezone || "Asia/Beirut",
     primarySport: profile?.primarySport || "general_fitness",
     goals: resolveGoals(profile),
+    flame,
     todaySummary,
     todayItems,
     streak,
@@ -341,7 +316,7 @@ export async function POST(req: Request) {
       })
       .returning();
 
-    await recomputeDaySummary(user.id, activityDate);
+    await recomputeDailyFlameSummary(user.id, activityDate);
     invalidateUserReadCaches(user.id);
 
     const payload = await buildActivityPayload(user.id, activityDate);
@@ -393,7 +368,7 @@ export async function DELETE(req: Request) {
         )
       );
 
-    await recomputeDaySummary(user.id, rawDate);
+    await recomputeDailyFlameSummary(user.id, rawDate);
     invalidateUserReadCaches(user.id);
 
     const payload = await buildActivityPayload(user.id, rawDate);
