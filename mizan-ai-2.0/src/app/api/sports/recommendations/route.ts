@@ -12,6 +12,7 @@ import {
 } from "@/lib/nutrition/sports-engine";
 import { checkRateLimitDistributed, getClientIp } from "@/lib/security/rate-limit";
 import { getOrLoadUserCache } from "@/lib/cache/user-cache";
+import { recordAppError } from "@/lib/monitoring/error-tracker";
 
 const NO_STORE = { "Cache-Control": "no-store, private" };
 const VALID_GOALS = new Set(["weight_loss", "maintain", "muscle_gain", "healthy_eating", "performance"]);
@@ -101,7 +102,18 @@ export async function GET(req: Request) {
       },
       { headers: NO_STORE }
     );
-  } catch {
+  } catch (err) {
+    await recordAppError({
+      route: "GET /api/sports/recommendations",
+      errorCode: "SPORTS_RECS_FAILED",
+      message: err instanceof Error ? err.message : String(err),
+      statusCode: 500,
+      userId: user?.id ?? null,
+      userEmail: user?.email ?? null,
+      userName: user?.name ?? null,
+      ipAddress: ip,
+      userAgent: req.headers.get("user-agent"),
+    });
     return NextResponse.json(
       { error: "Failed to build sports recommendations." },
       { status: 500, headers: NO_STORE }

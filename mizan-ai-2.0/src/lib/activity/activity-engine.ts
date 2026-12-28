@@ -194,6 +194,214 @@ export interface ChallengeItem {
   pct: number;
 }
 
+export interface MonthlyCommitmentTier {
+  minPct: number;
+  maxPct: number;
+  tierIndex: number; // 0..9
+  badge: string;
+  titleAr: string;
+  titleEn: string;
+  messageAr: string;
+  messageEn: string;
+  accentClass: string;
+}
+
+export interface MonthlyCommitmentReport {
+  monthKey: string; // YYYY-MM
+  elapsedDays: number;
+  activeDays: number; // days with >= 25%
+  fullDays: number; // days with 100%
+  commitmentPct: number; // 0..100 average across elapsed days of this month
+  tier: MonthlyCommitmentTier;
+  dailyBreakdown: {
+    date: string;
+    dayNumber: number;
+    completedCount: number;
+    totalGoals: number;
+    pct: number;
+    stage: 0 | 1 | 2 | 3 | 4;
+  }[];
+}
+
+export const MONTHLY_COMMITMENT_TIERS: MonthlyCommitmentTier[] = [
+  {
+    minPct: 0,
+    maxPct: 9,
+    tierIndex: 0,
+    badge: "🌱",
+    titleAr: "بداية الرحلة",
+    titleEn: "Fresh Start",
+    messageAr: "كل إنجاز كبير يبدأ بخطوة واحدة — أشعل أول 25% اليوم!",
+    messageEn: "Every great journey starts with one spark — ignite your first 25% today!",
+    accentClass: "text-zinc-700 bg-zinc-100 border-zinc-300",
+  },
+  {
+    minPct: 10,
+    maxPct: 19,
+    tierIndex: 1,
+    badge: "✨",
+    titleAr: "شرارة أولى",
+    titleEn: "First Spark",
+    messageAr: "بدأت تتحرك فعلياً! استمر وهدفك القادم تجاوز 20% هذا الشهر.",
+    messageEn: "You've sparked momentum! Keep showing up and push past 20% this month.",
+    accentClass: "text-yellow-800 bg-yellow-50 border-yellow-300",
+  },
+  {
+    minPct: 20,
+    maxPct: 29,
+    tierIndex: 2,
+    badge: "⚡",
+    titleAr: "خطوة ثابتة",
+    titleEn: "Rising Momentum",
+    messageAr: "تقدّم واضح وخطوات ثابتة — كل يوم تضيف فيه إنجازاً يرفع رصيدك!",
+    messageEn: "Clear forward motion — every daily goal logged lifts your monthly score!",
+    accentClass: "text-amber-800 bg-amber-50 border-amber-300",
+  },
+  {
+    minPct: 30,
+    maxPct: 39,
+    tierIndex: 3,
+    badge: "🔥",
+    titleAr: "إيقاع متصاعد",
+    titleEn: "Building Rhythm",
+    messageAr: "عاداتك الصحية بدأت تترسّخ — أنت تقترب بقوة من منتصف الطريق!",
+    messageEn: "Your healthy habits are locking in — you're closing in on the halfway mark!",
+    accentClass: "text-orange-800 bg-orange-50 border-orange-300",
+  },
+  {
+    minPct: 40,
+    maxPct: 49,
+    tierIndex: 4,
+    badge: "🎯",
+    titleAr: "على أعتاب التوازن",
+    titleEn: "Approaching Balance",
+    messageAr: "قريب جداً من حاجز الـ 50%! دفعة بسيطة وتدخل منطقة الالتزام القوي.",
+    messageEn: "So close to 50%! One strong push moves you into solid consistency.",
+    accentClass: "text-orange-900 bg-orange-100 border-orange-300",
+  },
+  {
+    minPct: 50,
+    maxPct: 59,
+    tierIndex: 5,
+    badge: "💪",
+    titleAr: "التزام متوازن",
+    titleEn: "Solid Consistency",
+    messageAr: "تخطّيت النصف بنجاح! التزامك الشهري ممتاز ويصنع فرقاً حقيقياً.",
+    messageEn: "Past the halfway milestone! Your monthly consistency is building real results.",
+    accentClass: "text-emerald-800 bg-emerald-50 border-emerald-300",
+  },
+  {
+    minPct: 60,
+    maxPct: 69,
+    tierIndex: 6,
+    badge: "🚀",
+    titleAr: "انضباط قوي",
+    titleEn: "Strong Discipline",
+    messageAr: "أداء منتظم ومبهر طوال الشهر — انضباطك يميزك بوضوح!",
+    messageEn: "Impressive, steady discipline across the month — your consistency stands out!",
+    accentClass: "text-emerald-900 bg-emerald-100 border-emerald-400",
+  },
+  {
+    minPct: 70,
+    maxPct: 79,
+    tierIndex: 7,
+    badge: "🏅",
+    titleAr: "مستوى رياضي متقدّم",
+    titleEn: "High Performer",
+    messageAr: "التزام عالٍ جداً ينعكس مباشرة على طاقتك وصحتك — مستوى بطولي!",
+    messageEn: "High-level commitment that directly fuels your energy and physique!",
+    accentClass: "text-red-800 bg-red-50 border-red-300",
+  },
+  {
+    minPct: 80,
+    maxPct: 89,
+    tierIndex: 8,
+    badge: "👑",
+    titleAr: "نخبة ميزانك",
+    titleEn: "Mizanak Elite",
+    messageAr: "انضباط استثنائي يُحتذى به — أنت من نخبة الملتزمين هذا الشهر!",
+    messageEn: "Exceptional discipline — you're in the Mizanak Elite tier this month!",
+    accentClass: "text-red-900 bg-red-100 border-red-400",
+  },
+  {
+    minPct: 90,
+    maxPct: 100,
+    tierIndex: 9,
+    badge: "🏆",
+    titleAr: "بطل الشهر الأسطوري",
+    titleEn: "Legendary Champion",
+    messageAr: "التزام أسطوري شبه كامل! إنجاز استثنائي وتوهّج كامل طوال الشهر 🏆🔥",
+    messageEn: "Near-perfect legendary dedication! An extraordinary blazing month 🏆🔥",
+    accentClass: "text-red-950 bg-gradient-to-r from-amber-100 via-orange-100 to-red-100 border-red-400",
+  },
+];
+
+export function getMonthlyCommitmentTier(pct: number): MonthlyCommitmentTier {
+  const clamped = Math.min(100, Math.max(0, Math.round(pct)));
+  return (
+    MONTHLY_COMMITMENT_TIERS.find((t) => clamped >= t.minPct && clamped <= t.maxPct) ??
+    MONTHLY_COMMITMENT_TIERS[0]
+  );
+}
+
+/**
+ * Aggregates daily achievement scores (0%, 25%, 50%, 75%, 100%) across all elapsed days
+ * of the current calendar month (day 1 .. todayDate) to produce an honest monthly commitment %.
+ */
+export function computeMonthlyCommitment(
+  summaries: DailySummaryRecord[],
+  todayDate: string
+): MonthlyCommitmentReport {
+  const [yStr, mStr, dStr] = todayDate.split("-");
+  const monthKey = `${yStr}-${mStr}`;
+  const elapsedDays = Math.max(1, Math.min(31, Number(dStr) || 1));
+
+  const byDate = new Map<string, DailySummaryRecord>();
+  for (const s of summaries) {
+    byDate.set(s.activityDate, s);
+  }
+
+  let totalPctSum = 0;
+  let activeDays = 0;
+  let fullDays = 0;
+  const dailyBreakdown: MonthlyCommitmentReport["dailyBreakdown"] = [];
+
+  for (let day = 1; day <= elapsedDays; day++) {
+    const date = `${monthKey}-${String(day).padStart(2, "0")}`;
+    const rec = byDate.get(date);
+    const completedCount = Math.min(4, Math.max(0, rec?.completedCount ?? 0));
+    const totalGoals = rec?.totalGoals ?? 4;
+    const pct = rec ? Math.min(100, Math.max(0, rec.completionPct)) : 0;
+    const stage = Math.min(4, Math.max(0, completedCount)) as 0 | 1 | 2 | 3 | 4;
+
+    totalPctSum += pct;
+    if (completedCount >= 1) activeDays++;
+    if (completedCount >= totalGoals || pct >= 100) fullDays++;
+
+    dailyBreakdown.push({
+      date,
+      dayNumber: day,
+      completedCount,
+      totalGoals,
+      pct,
+      stage,
+    });
+  }
+
+  const commitmentPct = Math.round(totalPctSum / elapsedDays);
+  const tier = getMonthlyCommitmentTier(commitmentPct);
+
+  return {
+    monthKey,
+    elapsedDays,
+    activeDays,
+    fullDays,
+    commitmentPct,
+    tier,
+    dailyBreakdown,
+  };
+}
+
 export interface AchievementDefinition {
   code: string;
   titleEn: string;

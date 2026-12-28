@@ -1,9 +1,18 @@
 import { getEnvClean } from "@/lib/security/env";
 import { logEvent } from "@/lib/security/logger";
 
+export type GeminiPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } };
+
 export interface GeminiMessage {
   role: "user" | "model";
   parts: { text: string }[];
+}
+
+export interface GeminiImageAttachment {
+  mimeType: "image/jpeg" | "image/png" | "image/webp";
+  base64Data: string;
 }
 
 export interface GeminiResponse {
@@ -17,12 +26,18 @@ const FALLBACK_MODELS = [
   "gemini-3.5-flash-lite",
   "gemini-3.5-flash",
   "gemini-3.1-flash-lite",
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-flash",
 ];
+
+const TOTAL_GEMINI_BUDGET_MS = 20_000;
+const PER_MODEL_TIMEOUT_MS = 9_000;
 
 export async function callGemini(params: {
   systemInstruction: string;
   history: GeminiMessage[];
   userMessage: string;
+  imageAttachment?: GeminiImageAttachment | null;
   requestId?: string;
 }): Promise<GeminiResponse> {
   const apiKey = getEnvClean("GEMINI_API_KEY");
@@ -34,16 +49,35 @@ export async function callGemini(params: {
   const preferredModel = getEnvClean("GEMINI_MODEL") || "gemini-3.5-flash-lite";
   const modelsToTry = [preferredModel, ...FALLBACK_MODELS.filter((m) => m !== preferredModel)];
 
-  const contents: GeminiMessage[] = [
+  const userParts: GeminiPart[] = [{ text: params.userMessage }];
+  if (params.imageAttachment?.base64Data && params.imageAttachment?.mimeType) {
+    userParts.push({
+      inlineData: {
+        mimeType: params.imageAttachment.mimeType,
+        data: params.imageAttachment.base64Data,
+      },
+    });
+  }
+
+  const contents: Array<{ role: "user" | "model"; parts: GeminiPart[] }> = [
     ...params.history,
-    { role: "user", parts: [{ text: params.userMessage }] },
+    { role: "user", parts: userParts },
   ];
 
   let sawTimeout = false;
+  const deadline = Date.now() + TOTAL_GEMINI_BUDGET_MS;
 
   for (const model of modelsToTry) {
+    const remainingBudget = deadline - Date.now();
+    if (remainingBudget < 1500) {
+      sawTimeout = true;
+      break;
+    }
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    const timeout = setTimeout(
+      () => controller.abort(),
+      Math.min(PER_MODEL_TIMEOUT_MS, remainingBudget)
+    );
 
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(

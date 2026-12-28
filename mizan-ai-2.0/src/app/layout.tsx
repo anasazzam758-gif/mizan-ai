@@ -18,12 +18,18 @@ try {
 
 export const metadata: Metadata = {
   metadataBase,
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "ميزانك",
+  },
   title: {
-    default: "ميزان | Mizan AI — مساعد التغذية الذكي",
-    template: "%s | ميزان Mizan AI",
+    default: "ميزانك | Mizanak AI — مساعد التغذية الذكي",
+    template: "%s | ميزانك Mizanak AI",
   },
   description:
-    "منصة ميزان للتغذية الذكية: محادثة مباشرة مع مساعد التغذية، حساب السعرات والماكروز من قاعدة بيانات حقيقية للأطعمة العربية واللبنانية والفلسطينية، ومتابعة يومية لهدفك.",
+    "منصة ميزانك للتغذية الذكية: محادثة مباشرة مع مساعد التغذية، حساب السعرات والماكروز من قاعدة بيانات حقيقية للأطعمة العربية واللبنانية والفلسطينية، ومتابعة يومية لهدفك.",
   alternates: {
     canonical: "/",
     languages: {
@@ -36,14 +42,14 @@ export const metadata: Metadata = {
     locale: "ar_LB",
     alternateLocale: ["en_US"],
     url: "/",
-    siteName: "ميزان | Mizan AI",
-    title: "ميزان | Mizan AI — مساعد التغذية الذكي",
+    siteName: "ميزانك | Mizanak AI",
+    title: "ميزانك | Mizanak AI — مساعد التغذية الذكي",
     description:
-      "احسب السعرات والماكروز بدقة من قاعدة بيانات حقيقية وتابع وجباتك اليومية بسهولة مع مساعد ميزان الذكي.",
+      "احسب السعرات والماكروز بدقة من قاعدة بيانات حقيقية وتابع وجباتك اليومية بسهولة مع مساعد ميزانك الذكي.",
   },
   twitter: {
     card: "summary_large_image",
-    title: "ميزان | Mizan AI — مساعد التغذية الذكي",
+    title: "ميزانك | Mizanak AI — مساعد التغذية الذكي",
     description:
       "مساعد تغذية ذكي باللغة العربية والإنجليزية لحساب السعرات والماكروز وتسجيل الوجبات اليومية.",
   },
@@ -56,7 +62,7 @@ export const metadata: Metadata = {
 const jsonLd = {
   "@context": "https://schema.org",
   "@type": "WebApplication",
-  name: "Mizan AI — ميزان",
+  name: "Mizanak AI — ميزانك",
   applicationCategory: "HealthApplication",
   operatingSystem: "Web",
   inLanguage: ["ar", "en"],

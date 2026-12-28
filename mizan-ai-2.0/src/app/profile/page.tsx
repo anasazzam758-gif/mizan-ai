@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLocale } from "@/lib/i18n/LocaleContext";
 import { MizanLogo } from "@/components/MizanLogo";
+import { NotificationPreferencesCard } from "@/components/NotificationPreferencesCard";
 import { calculateDailyTargets } from "@/lib/nutrition/calculator";
 import {
   SPORTS_CATALOG,
@@ -13,6 +14,7 @@ import {
   type PersonalizedFoodRecommendations,
 } from "@/lib/nutrition/sports-engine";
 import { Flame, ShieldAlert, Sparkles, Trophy, CheckCircle2, Info } from "lucide-react";
+import { localizeApiError } from "@/lib/i18n/error-messages";
 
 type FoodCategoryKey = keyof PersonalizedFoodRecommendations["categories"];
 
@@ -188,6 +190,28 @@ export default function ProfilePage() {
       setErrorMsg(isRtl ? "يرجى إدخال وزن صحيح بين 30 و 300 كغ." : "Please enter a valid weight between 30 and 300 kg.");
       return;
     }
+    if (
+      parsedTargetWeight !== null &&
+      (!Number.isFinite(parsedTargetWeight) || parsedTargetWeight < 30 || parsedTargetWeight > 300)
+    ) {
+      setErrorMsg(
+        isRtl
+          ? "يرجى إدخال وزن مستهدف صحيح بين 30 و 300 كغ (أو تركه فارغاً)."
+          : "Please enter a valid target weight between 30 and 300 kg (or leave blank)."
+      );
+      return;
+    }
+    if (
+      parsedSleep !== null &&
+      (!Number.isFinite(parsedSleep) || parsedSleep < 2 || parsedSleep > 16)
+    ) {
+      setErrorMsg(
+        isRtl
+          ? "يرجى إدخال ساعات نوم صحيحة بين 2 و 16 ساعة."
+          : "Please enter valid sleep hours between 2 and 16."
+      );
+      return;
+    }
 
     setSaving(true);
     try {
@@ -215,7 +239,15 @@ export default function ProfilePage() {
         setSavedMsg(true);
       } else {
         const d = await res.json().catch(() => ({}));
-        setErrorMsg(d.error || (isRtl ? "تعذر حفظ التعديلات." : "Failed to save profile."));
+        setErrorMsg(
+          localizeApiError(
+            d.errorCode,
+            d.error,
+            isRtl,
+            "تعذر حفظ التعديلات حالياً. يرجى المحاولة مرة أخرى.",
+            "Failed to save profile."
+          )
+        );
       }
     } catch {
       setErrorMsg(isRtl ? "تعذر الاتصال بالخادم." : "Network error while saving.");
@@ -234,8 +266,27 @@ export default function ProfilePage() {
     ) {
       return;
     }
-    const res = await fetch("/api/profile", { method: "DELETE" });
-    if (res.ok) router.push("/");
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/profile", { method: "DELETE" });
+      if (res.ok) {
+        router.push("/");
+        router.refresh();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setErrorMsg(
+          localizeApiError(
+            d.errorCode,
+            d.error,
+            isRtl,
+            "تعذر حذف الحساب حالياً. يرجى المحاولة مرة أخرى.",
+            "Failed to delete account."
+          )
+        );
+      }
+    } catch {
+      setErrorMsg(isRtl ? "تعذر الاتصال بالخادم لحذف الحساب." : "Network error while deleting account.");
+    }
   }
 
   const categoryTabs: { key: FoodCategoryKey; labelAr: string; labelEn: string }[] = [
@@ -288,11 +339,11 @@ export default function ProfilePage() {
               <Sparkles className="h-4 w-4 text-primary-green" aria-hidden="true" />
               <h2 className="text-sm font-extrabold text-dark-green">
                 {isRtl
-                  ? "احتياجك اليومي محسوب تلقائياً بواسطة ميزان حسب بياناتك ورياضتك"
-                  : "Auto-Calculated by Mizan from Your Metrics & Sport"}
+                  ? "احتياجك اليومي محسوب تلقائياً بواسطة ميزانك حسب بياناتك ورياضتك"
+                  : "Auto-Calculated by Mizanak from Your Metrics & Sport"}
               </h2>
             </div>
-            <span className="rounded-full bg-off-white border border-border-warm px-3 py-1 text-[11px] font-bold text-dark-green/80 tabular-nums">
+            <span dir="ltr" className="inline-block rounded-full bg-off-white border border-border-warm px-3 py-1 text-[11px] font-bold text-dark-green/80 tabular-nums">
               BMR {liveTargets.bmr} · TDEE {liveTargets.tdee} kcal
             </span>
           </div>
@@ -301,26 +352,26 @@ export default function ProfilePage() {
             <div className="rounded-2xl border border-border-warm bg-off-white p-3 text-center">
               <p className="text-[11px] font-bold text-dark-green/75">{isRtl ? "السعرات اليومية" : "Daily Calories"}</p>
               <p className="mt-1 text-xl font-extrabold text-dark-green tabular-nums">{liveTargets.dailyCalorieTarget}</p>
-              <p className="text-[11px] font-semibold text-primary-green">kcal</p>
+              <p dir="ltr" className="text-[11px] font-semibold text-primary-green">kcal</p>
             </div>
             <div className="rounded-2xl border border-border-warm bg-off-white p-3 text-center">
               <p className="text-[11px] font-bold text-dark-green/75">{isRtl ? "البروتين" : "Protein"}</p>
-              <p className="mt-1 text-xl font-extrabold text-primary-green tabular-nums">{liveTargets.dailyProteinTarget}g</p>
-              <p className="text-[11px] font-semibold text-dark-green/80 tabular-nums">
+              <p dir="ltr" className="mt-1 text-xl font-extrabold text-primary-green tabular-nums">{liveTargets.dailyProteinTarget}g</p>
+              <p dir="ltr" className="text-[11px] font-semibold text-dark-green/80 tabular-nums">
                 {liveTargets.dailyProteinTarget * 4} kcal
               </p>
             </div>
             <div className="rounded-2xl border border-border-warm bg-off-white p-3 text-center">
               <p className="text-[11px] font-bold text-dark-green/80">{isRtl ? "الكربوهيدرات" : "Carbs"}</p>
-              <p className="mt-1 text-xl font-extrabold text-accent-orange tabular-nums">{liveTargets.dailyCarbsTarget}g</p>
-              <p className="text-[11px] font-semibold text-dark-green/80 tabular-nums">
+              <p dir="ltr" className="mt-1 text-xl font-extrabold text-accent-orange tabular-nums">{liveTargets.dailyCarbsTarget}g</p>
+              <p dir="ltr" className="text-[11px] font-semibold text-dark-green/80 tabular-nums">
                 {liveTargets.dailyCarbsTarget * 4} kcal
               </p>
             </div>
             <div className="rounded-2xl border border-border-warm bg-off-white p-3 text-center">
               <p className="text-[11px] font-bold text-dark-green/80">{isRtl ? "الدهون" : "Fat"}</p>
-              <p className="mt-1 text-xl font-extrabold text-dark-green tabular-nums">{liveTargets.dailyFatTarget}g</p>
-              <p className="text-[11px] font-semibold text-dark-green/80 tabular-nums">
+              <p dir="ltr" className="mt-1 text-xl font-extrabold text-dark-green tabular-nums">{liveTargets.dailyFatTarget}g</p>
+              <p dir="ltr" className="text-[11px] font-semibold text-dark-green/80 tabular-nums">
                 {liveTargets.dailyFatTarget * 9} kcal
               </p>
             </div>
@@ -456,7 +507,7 @@ export default function ProfilePage() {
                 <span className="text-[11px] font-bold text-primary-green">
                   {isRtl ? "السعرات والماكروز التلقائية" : "Smart Auto Calories"}
                 </span>
-                <span className="mt-0.5 text-xs font-extrabold text-dark-green tabular-nums">
+                <span dir="ltr" className="mt-0.5 inline-block text-start text-xs font-extrabold text-dark-green tabular-nums">
                   {liveTargets.dailyCalorieTarget} kcal · P {liveTargets.dailyProteinTarget}g · C{" "}
                   {liveTargets.dailyCarbsTarget}g · F {liveTargets.dailyFatTarget}g
                 </span>
@@ -686,12 +737,12 @@ export default function ProfilePage() {
                           <p className="text-[11px] text-dark-green/80">{item.nameEn}</p>
                         )}
                       </div>
-                      <span className="shrink-0 rounded-full bg-white border border-border-warm px-2.5 py-0.5 text-[11px] font-bold text-primary-green tabular-nums">
+                      <span dir="ltr" className="shrink-0 rounded-full bg-white border border-border-warm px-2.5 py-0.5 text-[11px] font-bold text-primary-green tabular-nums">
                         {item.calories} kcal / 100g
                       </span>
                     </div>
 
-                    <p className="text-[11px] font-bold text-dark-green/80 tabular-nums">
+                    <p dir="ltr" className="text-start text-[11px] font-bold text-dark-green/80 tabular-nums">
                       P {item.protein}g · C {item.carbs}g · F {item.fat}g
                       {item.fiber !== null ? ` · Fiber ${item.fiber}g` : ""}
                       {item.isEstimated
@@ -720,6 +771,8 @@ export default function ProfilePage() {
             </div>
           </section>
         )}
+
+        <NotificationPreferencesCard isRtl={isRtl} locale={isRtl ? "ar" : "en"} />
 
         <div className="rounded-3xl border border-red-200 bg-white p-6 flex items-center justify-between gap-4">
           <div>

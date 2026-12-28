@@ -127,25 +127,29 @@ export function ActivityFlameWidget({
           },
         ];
 
+  // Progressive Daily Flame Achievement colors:
+  // 0/4 (0%) = Black/Dark (resets every new day!) -> 1/4 = Yellow -> 2/4 = Orange -> 3/4 = Red -> 4/4 = Blazing Crimson-Gold + X Flare
   const flameFill =
     stage === 0
-      ? "text-dark-green/30"
+      ? "text-zinc-900"
       : stage === 1
-      ? "text-amber-500"
+      ? "text-yellow-500"
       : stage === 2
-      ? "text-accent-orange-vivid"
-      : "text-accent-orange";
+      ? "text-orange-500"
+      : stage === 3
+      ? "text-red-600"
+      : "text-red-600";
 
   const flameBg =
     stage === 0
-      ? "bg-off-white border-border-warm"
+      ? "bg-zinc-900/10 border-zinc-400/60"
       : stage === 1
-      ? "bg-amber-50 border-amber-200"
+      ? "bg-yellow-50 border-yellow-300"
       : stage === 2
-      ? "bg-orange-50 border-orange-200"
+      ? "bg-orange-50 border-orange-300"
       : stage === 3
-      ? "bg-orange-100/80 border-orange-300"
-      : "bg-gradient-to-br from-orange-100 via-amber-50 to-emerald-50 border-accent-orange/50 shadow-sm";
+      ? "bg-red-50 border-red-400 shadow-sm"
+      : "bg-gradient-to-br from-yellow-200 via-orange-200 to-red-200 border-red-500 shadow-md";
 
   const leftRings = rings.slice(0, 2);
   const rightRings = rings.slice(2, 4);
@@ -233,10 +237,32 @@ export function ActivityFlameWidget({
         <div className="flex flex-col items-center justify-center text-center py-1">
           <div className="relative flex items-center justify-center">
             {stage === 4 && (
-              <span
-                aria-hidden="true"
-                className="mizan-flame-celebrate-ring absolute inset-0 rounded-full border-2 border-accent-orange/60"
-              />
+              <>
+                <span
+                  aria-hidden="true"
+                  className="mizan-flame-celebrate-ring absolute inset-0 rounded-full border-2 border-red-500/70"
+                />
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 64 64"
+                  className="mizan-flame-x-flare pointer-events-none absolute -inset-3 h-[calc(100%+24px)] w-[calc(100%+24px)] text-amber-400"
+                >
+                  <path
+                    d="M14 14 L50 50 M50 14 L14 50"
+                    stroke="currentColor"
+                    strokeWidth="3.2"
+                    strokeLinecap="round"
+                    opacity="0.85"
+                  />
+                  <path
+                    d="M32 4 L32 16 M32 48 L32 60 M4 32 L16 32 M48 32 L60 32"
+                    stroke="#EF4444"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    opacity="0.75"
+                  />
+                </svg>
+              </>
             )}
             <div
               className={`relative flex items-center justify-center rounded-full border-2 transition-all duration-300 ${
@@ -248,7 +274,7 @@ export function ActivityFlameWidget({
                 className={`mizan-flame-stage-${stage} ${flameFill} ${
                   compact ? "h-8 w-8" : "h-12 w-12"
                 }`}
-                fill={stage >= 2 ? "currentColor" : "none"}
+                fill="currentColor"
               />
             </div>
           </div>
@@ -256,9 +282,14 @@ export function ActivityFlameWidget({
           <p className={`mt-2 font-extrabold text-dark-green tabular-nums ${compact ? "text-xs" : "text-sm"}`}>
             {stage} / {activity.totalGoals}
           </p>
-          <p className="text-[10px] font-semibold text-dark-green/80 tabular-nums">
+          <p className="text-[10px] font-bold text-dark-green/80 tabular-nums">
             {activity.completionPct}%
           </p>
+          {!compact && (
+            <p className="mt-0.5 text-[10px] text-dark-green/80">
+              {isRtl ? "تعود سوداء كل يوم جديد" : "Resets dark daily"}
+            </p>
+          )}
         </div>
 
         <div className="space-y-2">{rightRings.map(renderRingTile)}</div>

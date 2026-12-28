@@ -22,6 +22,7 @@ import {
   ACTIVITY_CATEGORIES,
   ACHIEVEMENT_CATALOG,
   buildChallengesProgress,
+  computeMonthlyCommitment,
   computeStreakStats,
   evaluateDailyFlameRings,
   evaluateEligibleAchievements,
@@ -29,7 +30,7 @@ import {
   shiftDateString,
   type DailySummaryRecord,
 } from "@/lib/activity/activity-engine";
-import { recomputeDailyFlameSummary } from "@/lib/activity/flame-summary";
+import { evaluateAndDispatchForUser } from "@/lib/notifications/notification-store";
 
 const NO_STORE = { "Cache-Control": "no-store, private" };
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -64,7 +65,11 @@ function mapSummaryRow(r: typeof dailyActivitySummaries.$inferSelect): DailySumm
   };
 }
 
-async function buildActivityPayload(userId: string, requestedDate?: string | null) {
+async function buildActivityPayload(
+  userId: string,
+  requestedDate?: string | null,
+  options?: { persistTodaySummary?: boolean }
+) {
   const [profileRows] = await Promise.all([
     db.select().from(userProfiles).where(eq(userProfiles.userId, userId)).limit(1),
   ]);
@@ -132,11 +137,42 @@ async function buildActivityPayload(userId: string, requestedDate?: string | nul
     isRecoveryDay: todayItems.length > 0 && todayItems.every((i) => i.isRecovery),
   };
 
+  if (options?.persistTodaySummary) {
+    await db
+      .insert(dailyActivitySummaries)
+      .values({
+        userId,
+        activityDate: todayDate,
+        completedCategories: todaySummary.completedCategories,
+        completedCount: todaySummary.completedCount,
+        totalGoals: todaySummary.totalGoals,
+        completionPct: todaySummary.completionPct,
+        allGoalsCompleted: todaySummary.allGoalsCompleted,
+        qualifiesForStreak: todaySummary.qualifiesForStreak,
+        isRecoveryDay: todaySummary.isRecoveryDay,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: [dailyActivitySummaries.userId, dailyActivitySummaries.activityDate],
+        set: {
+          completedCategories: todaySummary.completedCategories,
+          completedCount: todaySummary.completedCount,
+          totalGoals: todaySummary.totalGoals,
+          completionPct: todaySummary.completionPct,
+          allGoalsCompleted: todaySummary.allGoalsCompleted,
+          qualifiesForStreak: todaySummary.qualifiesForStreak,
+          isRecoveryDay: todaySummary.isRecoveryDay,
+          updatedAt: new Date(),
+        },
+      });
+  }
+
   const summaries = [
     ...summaryRows.map(mapSummaryRow).filter((s) => s.activityDate !== todayDate),
     todaySummary,
   ];
   const streak = computeStreakStats(summaries, todayDate, 30);
+  const monthlyCommitment = computeMonthlyCommitment(summaries, todayDate);
 
   const weeklyTrainingSessions = recentActivities.filter(
     (a) => a.category === "sport_training" || a.category === "strength" || a.category === "cardio"
@@ -207,6 +243,7 @@ async function buildActivityPayload(userId: string, requestedDate?: string | nul
     todaySummary,
     todayItems,
     streak,
+    monthlyCommitment,
     challenges,
     achievements,
     newlyUnlocked,
@@ -316,10 +353,11 @@ export async function POST(req: Request) {
       })
       .returning();
 
-    await recomputeDailyFlameSummary(user.id, activityDate);
     invalidateUserReadCaches(user.id);
+    // Non-blocking workout completion celebration / suppression check
+    void evaluateAndDispatchForUser(user.id, { allowAiCopy: false }).catch(() => {});
 
-    const payload = await buildActivityPayload(user.id, activityDate);
+    const payload = await buildActivityPayload(user.id, activityDate, { persistTodaySummary: true });
     return NextResponse.json({ activity: savedActivity, ...payload }, { headers: NO_STORE });
   } catch {
     return NextResponse.json(
@@ -368,10 +406,9 @@ export async function DELETE(req: Request) {
         )
       );
 
-    await recomputeDailyFlameSummary(user.id, rawDate);
     invalidateUserReadCaches(user.id);
 
-    const payload = await buildActivityPayload(user.id, rawDate);
+    const payload = await buildActivityPayload(user.id, rawDate, { persistTodaySummary: true });
     return NextResponse.json({ ok: true, ...payload }, { headers: NO_STORE });
   } catch {
     return NextResponse.json(

@@ -6,6 +6,49 @@ import { useRouter } from "next/navigation";
 import { useLocale } from "@/lib/i18n/LocaleContext";
 import { MizanLogo } from "@/components/MizanLogo";
 
+function mapSignUpError(
+  errorCode: string | undefined,
+  fallbackError: string | undefined,
+  isRtl: boolean
+): string {
+  switch (errorCode) {
+    case "EMAIL_EXISTS":
+      return isRtl
+        ? "تعذر إنشاء الحساب بهذه البيانات — إذا كان لديك حساب بالفعل بهذا البريد، يرجى تسجيل الدخول."
+        : "Unable to create account with these details. If you already have an account, please sign in.";
+    case "WEAK_PASSWORD":
+      return isRtl
+        ? "يجب أن تتكون كلمة المرور من 8 أحرف على الأقل وتشمل حرفاً ورقماً."
+        : "Password must be at least 8 characters and include a letter and a number.";
+    case "INVALID_INPUT":
+    case "INVALID_PAYLOAD":
+      return isRtl
+        ? "يرجى إدخال اسم وبريد إلكتروني صالحين وكلمة مرور من 8 أحرف تشمل حرفاً ورقماً."
+        : "Please provide a valid name, email, and password (8+ chars with a letter and number).";
+    case "RATE_LIMITED":
+      return isRtl
+        ? "عدد محاولات التسجيل كثير جداً. يرجى الانتظار بضع دقائق ثم المحاولة مجدداً."
+        : "Too many sign-up attempts. Please wait a few minutes and try again.";
+    case "INVALID_ORIGIN":
+      return isRtl
+        ? "تم رفض الطلب لأسباب أمنية. يرجى تحديث الصفحة والمحاولة مرة أخرى."
+        : "Request blocked for security reasons. Please refresh the page and try again.";
+    case "SESSION_FAILED":
+      return isRtl
+        ? "تعذر إكمال جلسة الدخول بعد إنشاء الحساب. يرجى المحاولة مرة أخرى."
+        : "Could not complete sign-in. Please try again.";
+    case "REGISTRATION_FAILED":
+      return isRtl
+        ? "تعذر إنشاء الحساب حالياً بسبب خطأ مؤقت في الخادم. يرجى المحاولة بعد قليل."
+        : "Registration could not be completed due to a temporary server issue. Please try again shortly.";
+    default:
+      return (
+        fallbackError ||
+        (isRtl ? "تعذر إنشاء الحساب. يرجى المحاولة مرة أخرى." : "Sign up failed. Please try again.")
+      );
+  }
+}
+
 export default function SignUpPage() {
   const { isRtl } = useLocale();
   const router = useRouter();
@@ -13,11 +56,13 @@ export default function SignUpPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [showSignInHint, setShowSignInHint] = useState(false);
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setShowSignInHint(false);
     setLoading(true);
     try {
       const res = await fetch("/api/auth/sign-up", {
@@ -25,15 +70,22 @@ export default function SignUpPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, email, password }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || "Sign up failed");
+        if (data.errorCode === "EMAIL_EXISTS" || res.status === 409) {
+          setShowSignInHint(true);
+        }
+        setError(mapSignUpError(data.errorCode, data.error, isRtl));
         return;
       }
       router.push("/");
       router.refresh();
     } catch {
-      setError(isRtl ? "تعذر الاتصال بالخادم." : "Network error. Please try again.");
+      setError(
+        isRtl
+          ? "تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى."
+          : "Network error. Please check your connection and try again."
+      );
     } finally {
       setLoading(false);
     }
@@ -47,7 +99,7 @@ export default function SignUpPage() {
             <MizanLogo size={42} />
           </Link>
           <h1 className="text-2xl font-extrabold text-dark-green">
-            {isRtl ? "إنشاء حساب في ميزان" : "Create your Mizan account"}
+            {isRtl ? "إنشاء حساب في ميزانك" : "Create your Mizanak account"}
           </h1>
         </div>
 
@@ -60,8 +112,16 @@ export default function SignUpPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-800">
-              {error}
+            <div
+              role="alert"
+              className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-800 space-y-1.5"
+            >
+              <p>{error}</p>
+              {showSignInHint && (
+                <Link href="/sign-in" className="inline-block font-bold text-primary-green underline">
+                  {isRtl ? "الانتقال إلى تسجيل الدخول ←" : "Go to Sign In →"}
+                </Link>
+              )}
             </div>
           )}
           <div>

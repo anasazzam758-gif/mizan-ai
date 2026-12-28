@@ -638,4 +638,46 @@ describe("Phase 8 — AI Orchestrator Sports & Activity Integration & Prompt Gua
 
     expect(fromFoodInfo.structuredCard?.type).toBe("meal_confirmation");
   });
+
+  it("computes daily-resetting monthly commitment percentages and maps all 10 commitment tiers (0% -> 100%)", async () => {
+    const {
+      computeMonthlyCommitment,
+      getMonthlyCommitmentTier,
+      MONTHLY_COMMITMENT_TIERS,
+    } = await import("@/lib/activity/activity-engine");
+
+    expect(MONTHLY_COMMITMENT_TIERS.length).toBe(10);
+    // Every 10% bracket from 0 to 100 resolves cleanly to its expected tierIndex
+    expect(getMonthlyCommitmentTier(0).tierIndex).toBe(0);
+    expect(getMonthlyCommitmentTier(15).tierIndex).toBe(1);
+    expect(getMonthlyCommitmentTier(25).tierIndex).toBe(2);
+    expect(getMonthlyCommitmentTier(35).tierIndex).toBe(3);
+    expect(getMonthlyCommitmentTier(45).tierIndex).toBe(4);
+    expect(getMonthlyCommitmentTier(50).tierIndex).toBe(5);
+    expect(getMonthlyCommitmentTier(65).tierIndex).toBe(6);
+    expect(getMonthlyCommitmentTier(75).tierIndex).toBe(7);
+    expect(getMonthlyCommitmentTier(85).tierIndex).toBe(8);
+    expect(getMonthlyCommitmentTier(95).tierIndex).toBe(9);
+    expect(getMonthlyCommitmentTier(100).tierIndex).toBe(9);
+
+    // 4-day month sample: Day 1 = 25%, Day 2 = 50%, Day 3 = 100%, Day 4 (today, new day reset!) = 0%
+    // Average = (25 + 50 + 100 + 0) / 4 = 43.75 -> 44% (Tier 4: 40-49%)
+    const report = computeMonthlyCommitment(
+      [
+        { activityDate: "2026-12-01", completedCategories: ["workout"], completedCount: 1, totalGoals: 4, completionPct: 25, allGoalsCompleted: false, qualifiesForStreak: false, isRecoveryDay: false },
+        { activityDate: "2026-12-02", completedCategories: ["workout", "protein"], completedCount: 2, totalGoals: 4, completionPct: 50, allGoalsCompleted: false, qualifiesForStreak: false, isRecoveryDay: false },
+        { activityDate: "2026-12-03", completedCategories: ["workout", "protein", "carbs", "fat"], completedCount: 4, totalGoals: 4, completionPct: 100, allGoalsCompleted: true, qualifiesForStreak: true, isRecoveryDay: false },
+      ],
+      "2026-12-04"
+    );
+
+    expect(report.monthKey).toBe("2026-12");
+    expect(report.elapsedDays).toBe(4);
+    expect(report.activeDays).toBe(3);
+    expect(report.fullDays).toBe(1);
+    expect(report.commitmentPct).toBe(44);
+    expect(report.tier.tierIndex).toBe(4);
+    expect(report.dailyBreakdown[3].pct).toBe(0);
+    expect(report.dailyBreakdown[3].stage).toBe(0);
+  });
 });

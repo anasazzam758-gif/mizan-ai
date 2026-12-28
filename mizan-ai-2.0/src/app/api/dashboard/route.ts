@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { db } from "@/db";
+import { db, sql as neonSql } from "@/db";
 import { dailyActivities, dailyActivitySummaries, meals, userProfiles } from "@/db/schema";
 import { eq, and, desc, gte } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getOrLoadUserCache } from "@/lib/cache/user-cache";
 import { getDefaultActivityGoalsForSport, type ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
+import { recordAppError } from "@/lib/monitoring/error-tracker";
 import {
   computeStreakStats,
   evaluateDailyFlameRings,
@@ -48,11 +49,59 @@ export async function GET(req: Request) {
   try {
     const cacheKey = `dashboard:${rawDate || "local_today"}`;
     const payload = await getOrLoadUserCache(user.id, cacheKey, 10_000, async () => {
-      const [profile] = await db
-        .select()
-        .from(userProfiles)
-        .where(eq(userProfiles.userId, user.id))
-        .limit(1);
+      let profile:
+        | {
+            dailyCalorieTarget: number;
+            dailyProteinTarget: number;
+            dailyCarbsTarget: number;
+            dailyFatTarget: number;
+            onboardingCompleted: boolean;
+            primarySport?: string | null;
+            goal?: string | null;
+            timezone?: string | null;
+            activityGoals?: unknown;
+          }
+        | undefined;
+
+      try {
+        const [p] = await db
+          .select()
+          .from(userProfiles)
+          .where(eq(userProfiles.userId, user.id))
+          .limit(1);
+        profile = p;
+      } catch (profileErr) {
+        await recordAppError({
+          route: "GET /api/dashboard",
+          errorCode: "DASHBOARD_PROFILE_FALLBACK",
+          message: profileErr instanceof Error ? profileErr.message : String(profileErr),
+          statusCode: 500,
+          userId: user.id,
+          userEmail: user.email,
+          userName: user.name,
+          userAgent: req.headers.get("user-agent"),
+        });
+        const rows = (await neonSql`
+          SELECT daily_calorie_target, daily_protein_target, daily_carbs_target,
+                 daily_fat_target, onboarding_completed, goal
+          FROM mizan_profiles
+          WHERE user_id = ${user.id}::uuid
+          LIMIT 1
+        `) as Record<string, unknown>[];
+        if (rows[0]) {
+          profile = {
+            dailyCalorieTarget: Number(rows[0].daily_calorie_target ?? 2000),
+            dailyProteinTarget: Number(rows[0].daily_protein_target ?? 130),
+            dailyCarbsTarget: Number(rows[0].daily_carbs_target ?? 220),
+            dailyFatTarget: Number(rows[0].daily_fat_target ?? 65),
+            onboardingCompleted: Boolean(rows[0].onboarding_completed),
+            goal: rows[0].goal ? String(rows[0].goal) : "maintain",
+            primarySport: "general_fitness",
+            timezone: "Asia/Beirut",
+            activityGoals: null,
+          };
+        }
+      }
 
       const effectiveDate = rawDate || getLocalDateString(profile?.timezone);
       const historyStart = shiftDateString(effectiveDate, -120);
@@ -71,7 +120,20 @@ export async function GET(req: Request) {
               eq(dailyActivities.userId, user.id),
               eq(dailyActivities.activityDate, effectiveDate)
             )
-          ),
+          )
+          .catch(async (actErr) => {
+            await recordAppError({
+              route: "GET /api/dashboard",
+              errorCode: "DASHBOARD_ACTIVITY_FALLBACK",
+              message: actErr instanceof Error ? actErr.message : String(actErr),
+              statusCode: 500,
+              userId: user.id,
+              userEmail: user.email,
+              userName: user.name,
+              userAgent: req.headers.get("user-agent"),
+            });
+            return [];
+          }),
         db
           .select()
           .from(dailyActivitySummaries)
@@ -80,7 +142,20 @@ export async function GET(req: Request) {
               eq(dailyActivitySummaries.userId, user.id),
               gte(dailyActivitySummaries.activityDate, historyStart)
             )
-          ),
+          )
+          .catch(async (sumErr) => {
+            await recordAppError({
+              route: "GET /api/dashboard",
+              errorCode: "DASHBOARD_SUMMARY_FALLBACK",
+              message: sumErr instanceof Error ? sumErr.message : String(sumErr),
+              statusCode: 500,
+              userId: user.id,
+              userEmail: user.email,
+              userName: user.name,
+              userAgent: req.headers.get("user-agent"),
+            });
+            return [];
+          }),
       ]);
 
       const targets = {
@@ -190,7 +265,17 @@ export async function GET(req: Request) {
     });
 
     return NextResponse.json(payload, { headers: NO_STORE });
-  } catch {
+  } catch (err) {
+    await recordAppError({
+      route: "GET /api/dashboard",
+      errorCode: "DASHBOARD_LOAD_FAILED",
+      message: err instanceof Error ? err.message : String(err),
+      statusCode: 500,
+      userId: user.id,
+      userEmail: user.email,
+      userName: user.name,
+      userAgent: req.headers.get("user-agent"),
+    });
     return NextResponse.json(
       { error: "Failed to load dashboard." },
       { status: 500, headers: NO_STORE }

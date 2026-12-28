@@ -11,6 +11,8 @@ import { scaleNutrients } from "@/lib/nutrition/calculator";
 import { invalidateUserReadCaches } from "@/lib/cache/user-cache";
 import { getLocalDateString } from "@/lib/activity/activity-engine";
 import { syncDailyFlameSummarySafe } from "@/lib/activity/flame-summary";
+import { recordAppError } from "@/lib/monitoring/error-tracker";
+import { evaluateAndDispatchForUser } from "@/lib/notifications/notification-store";
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const NO_STORE = { "Cache-Control": "no-store, private" };
@@ -165,8 +167,20 @@ export async function POST(req: Request) {
 
     await syncDailyFlameSummarySafe(user.id, loggedDate);
     invalidateUserReadCaches(user.id);
+    // Non-blocking event-driven notification check (e.g., daily goal achievement)
+    void evaluateAndDispatchForUser(user.id, { allowAiCopy: false }).catch(() => {});
     return NextResponse.json({ meal: created }, { status: 201, headers: NO_STORE });
-  } catch {
+  } catch (err) {
+    await recordAppError({
+      route: "POST /api/meals",
+      errorCode: "MEAL_LOG_FAILED",
+      message: err instanceof Error ? err.message : String(err),
+      statusCode: 500,
+      userId: user.id,
+      userEmail: user.email,
+      userName: user.name,
+      userAgent: req.headers.get("user-agent"),
+    });
     return NextResponse.json({ error: "Failed to log meal." }, { status: 500, headers: NO_STORE });
   }
 }

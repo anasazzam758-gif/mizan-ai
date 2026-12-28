@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { listFoodsFromDb } from "@/lib/nutrition/food-engine";
+import { listFoodsWithMeta } from "@/lib/nutrition/food-engine";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 
 const PUBLIC_CACHE_HEADERS = {
@@ -24,6 +24,6 @@ export async function GET(req: Request) {
   const limit = Number.isFinite(parsedLimit) ? Math.min(50, Math.max(1, Math.floor(parsedLimit))) : 24;
   const offset = Number.isFinite(parsedOffset) ? Math.max(0, Math.floor(parsedOffset)) : 0;
 
-  const foods = await listFoodsFromDb(q, limit, offset);
-  return NextResponse.json({ foods }, { headers: PUBLIC_CACHE_HEADERS });
+  const { foods, isSuggestion, matchConfidence } = await listFoodsWithMeta(q, limit, offset);
+  return NextResponse.json({ foods, isSuggestion, matchConfidence }, { headers: PUBLIC_CACHE_HEADERS });
 }

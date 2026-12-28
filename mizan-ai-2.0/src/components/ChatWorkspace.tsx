@@ -7,8 +7,14 @@ import { useLocale } from "@/lib/i18n/LocaleContext";
 import { ChatSidebar, type ConversationItem } from "./ChatSidebar";
 import { NutritionPanel, type DashboardData } from "./NutritionPanel";
 import { NutritionCard, type StructuredCardData } from "./NutritionCards";
+import { ReportIssueModal } from "./ReportIssueModal";
+import { NotificationBell } from "./NotificationBell";
+import { PushOptInBanner } from "./PushOptInBanner";
 import { MizanLogo } from "./MizanLogo";
+import { localizeApiError } from "@/lib/i18n/error-messages";
+import type { ReportCategory, SubmissionType } from "@/lib/monitoring/user-reports";
 import type { ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
+import { getFlameMotivation } from "@/lib/activity/activity-engine";
 import {
   Send,
   PanelLeft,
@@ -17,6 +23,11 @@ import {
   Check,
   Sparkles,
   Lock,
+  Flag,
+  ImagePlus,
+  Mic,
+  MicOff,
+  X,
 } from "lucide-react";
 
 interface ChatMessage {
@@ -42,8 +53,35 @@ export function ChatWorkspace() {
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [dashboard, setDashboard] = useState<DashboardData>(EMPTY_DASHBOARD);
+  const [reportModal, setReportModal] = useState<{
+    open: boolean;
+    mode: SubmissionType;
+    category: ReportCategory;
+    feature: string;
+    contextSnippet: string | null;
+  }>({
+    open: false,
+    mode: "feedback",
+    category: "general_feedback",
+    feature: "general",
+    contextSnippet: null,
+  });
 
   const [input, setInput] = useState("");
+  const [attachedImage, setAttachedImage] = useState<{
+    mimeType: "image/jpeg" | "image/png" | "image/webp";
+    base64Data: string;
+    previewUrl: string;
+    fileName: string;
+  } | null>(null);
+  const [isListening, setIsListening] = useState(false);
+  const [voiceLang, setVoiceLang] = useState<"ar" | "en">("ar");
+  const [interimTranscript, setInterimTranscript] = useState("");
+  const recognitionRef = useRef<{ stop: () => void; abort?: () => void } | null>(null);
+  const voiceBaseTextRef = useRef("");
+  const voiceFinalRef = useRef("");
+  const voiceRetryIdxRef = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
   const [guestRemaining, setGuestRemaining] = useState<number | null>(3);
   const [showAuthGate, setShowAuthGate] = useState(false);
@@ -72,8 +110,37 @@ export function ChatWorkspace() {
     if (!user || busyActivityCategory) return;
     setBusyActivityCategory(goal.category);
     setActionError(null);
+
+    // 0ms Instant Optimistic UI update in right panel!
+    const prevDashboard = dashboard;
+    if (dashboard.activity) {
+      const nextWorkouts = new Set(dashboard.activity.completedWorkoutCategories ?? []);
+      if (currentlyCompleted) nextWorkouts.delete(goal.category);
+      else nextWorkouts.add(goal.category);
+      const workoutsArr = Array.from(nextWorkouts);
+      const hasWorkout = workoutsArr.length > 0;
+      const otherCats = (dashboard.activity.completedCategories ?? []).filter((c) => c !== "workout");
+      const nextCompletedCats = hasWorkout ? ["workout", ...otherCats] : otherCats;
+      const nextCount = Math.min(4, nextCompletedCats.length);
+      const nextPct = Math.round((nextCount / 4) * 100);
+      const mot = getFlameMotivation(nextCount);
+      setDashboard({
+        ...dashboard,
+        activity: {
+          ...dashboard.activity,
+          completedCount: nextCount,
+          completionPct: nextPct,
+          allGoalsCompleted: nextCount === 4,
+          completedCategories: nextCompletedCats,
+          completedWorkoutCategories: workoutsArr,
+          motivationEn: mot.en,
+          motivationAr: mot.ar,
+        },
+      });
+    }
+
     try {
-      const date = dashboard.activity?.date || dashboard.date || new Date().toISOString().slice(0, 10);
+      const date = prevDashboard.activity?.date || prevDashboard.date || new Date().toISOString().slice(0, 10);
       const res = currentlyCompleted
         ? await fetch(
             `/api/activities?date=${encodeURIComponent(date)}&category=${encodeURIComponent(goal.category)}`,
@@ -92,11 +159,35 @@ export function ChatWorkspace() {
             }),
           });
       if (res.ok) {
-        await refreshDashboard();
+        const actData = await res.json().catch(() => null);
+        if (actData?.flame && prevDashboard.activity) {
+          setDashboard((cur) =>
+            cur.activity
+              ? {
+                  ...cur,
+                  activity: {
+                    ...cur.activity,
+                    completedCount: actData.flame.completedCount,
+                    completionPct: actData.flame.completionPct,
+                    allGoalsCompleted: actData.flame.allGoalsCompleted,
+                    completedCategories: actData.flame.completedRingIds,
+                    completedWorkoutCategories: actData.flame.completedWorkoutCategories,
+                    currentStreak: actData.streak?.currentStreak ?? cur.activity.currentStreak,
+                    motivationEn: actData.flame.motivationEn,
+                    motivationAr: actData.flame.motivationAr,
+                  },
+                }
+              : cur
+          );
+        } else {
+          await refreshDashboard();
+        }
       } else {
+        setDashboard(prevDashboard);
         setActionError(isRtl ? "تعذر تحديث النشاط اليومي." : "Failed to update daily activity.");
       }
     } catch {
+      setDashboard(prevDashboard);
       setActionError(isRtl ? "تعذر الاتصال لتحديث النشاط." : "Network error updating activity.");
     } finally {
       setBusyActivityCategory(null);
@@ -115,18 +206,24 @@ export function ChatWorkspace() {
     }
   }
 
+  // Parallel initial fetch (eliminates sequential auth -> dashboard waterfall!)
   useEffect(() => {
-    fetch("/api/auth/me")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        setUser(d?.user ?? null);
-        if (d?.user) {
-          setGuestRemaining(null);
-          refreshDashboard();
-          refreshConversations();
-        }
-      })
-      .catch(() => {});
+    Promise.all([
+      fetch("/api/auth/me").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/dashboard").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/conversations").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([meData, dashData, convData]) => {
+      setUser(meData?.user ?? null);
+      if (meData?.user) {
+        setGuestRemaining(null);
+      }
+      if (dashData) {
+        setDashboard(dashData);
+      }
+      if (convData?.conversations) {
+        setConversations(convData.conversations);
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -229,16 +326,263 @@ export function ChatWorkspace() {
     }
   }
 
-  async function sendMessage(textOverride?: string) {
-    const text = (textOverride ?? input).trim();
-    if (!text || sending) return;
+  useEffect(() => {
+    try {
+      const savedVoice = localStorage.getItem("mizan_voice_lang");
+      if (savedVoice === "ar" || savedVoice === "en") {
+        setVoiceLang(savedVoice);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return () => {
+      recognitionRef.current?.stop();
+    };
+  }, []);
 
+  function stopVoiceRecognition() {
+    const active = recognitionRef.current;
+    recognitionRef.current = null;
+    if (active) {
+      try {
+        active.stop();
+      } catch {
+        // ignore stop race
+      }
+    }
+    setIsListening(false);
+    setInterimTranscript("");
+  }
+
+  function startVoiceRecognition(targetLang: "ar" | "en", retryIdx = 0) {
+    if (typeof window === "undefined") return;
+    type SpeechRecEvent = {
+      resultIndex?: number;
+      results: ArrayLike<{ 0?: { transcript?: string }; isFinal?: boolean }>;
+    };
+    type SpeechRecInstance = {
+      lang: string;
+      interimResults: boolean;
+      continuous: boolean;
+      maxAlternatives?: number;
+      onresult: ((ev: SpeechRecEvent) => void) | null;
+      onerror: ((ev: { error?: string }) => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+      stop: () => void;
+      abort?: () => void;
+    };
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecInstance;
+      webkitSpeechRecognition?: new () => SpeechRecInstance;
+    };
+
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setActionError(
+        isRtl
+          ? "التسجيل الصوتي غير مدعوم في هذا المتصفح. جرّب Chrome أو Edge أو Safari."
+          : "Voice input is not supported in this browser. Try Chrome, Edge, or Safari."
+      );
+      return;
+    }
+
+    const arabicFallbacks = ["ar-SA", "ar-EG", "ar-LB", "ar"];
+    const langCode =
+      targetLang === "ar"
+        ? arabicFallbacks[Math.min(retryIdx, arabicFallbacks.length - 1)]
+        : "en-US";
+
+    setActionError(null);
+    voiceRetryIdxRef.current = retryIdx;
+    if (retryIdx === 0) {
+      voiceBaseTextRef.current = input.trim();
+      voiceFinalRef.current = "";
+    }
+
+    const rec = new SpeechRec();
+    rec.lang = langCode;
+    rec.interimResults = true;
+    rec.continuous = true;
+    rec.maxAlternatives = 1;
+
+    rec.onresult = (event) => {
+      let finals = "";
+      let interim = "";
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        const txt = (res?.[0]?.transcript || "").trim();
+        if (!txt) continue;
+        if (res.isFinal) {
+          finals = finals ? `${finals} ${txt}` : txt;
+        } else {
+          interim = interim ? `${interim} ${txt}` : txt;
+        }
+      }
+      voiceFinalRef.current = finals;
+      setInterimTranscript(interim);
+
+      const combined = [voiceBaseTextRef.current, finals, interim]
+        .filter(Boolean)
+        .join(" ")
+        .trim()
+        .slice(0, 2000);
+      if (combined) {
+        setInput(combined);
+      }
+    };
+
+    rec.onerror = (event) => {
+      const code = event.error || "";
+      if (
+        code === "language-not-supported" &&
+        targetLang === "ar" &&
+        voiceRetryIdxRef.current < arabicFallbacks.length - 1
+      ) {
+        recognitionRef.current = null;
+        startVoiceRecognition("ar", voiceRetryIdxRef.current + 1);
+        return;
+      }
+
+      if (code === "aborted") {
+        setIsListening(false);
+        setInterimTranscript("");
+        return;
+      }
+
+      setIsListening(false);
+      setInterimTranscript("");
+      recognitionRef.current = null;
+
+      if (code === "not-allowed" || code === "service-not-allowed") {
+        setActionError(
+          isRtl
+            ? "لم يتم منح إذن الميكروفون. اسمح بالوصول للميكروفون من إعدادات المتصفح."
+            : "Microphone permission was denied. Allow microphone access in your browser settings."
+        );
+      } else if (code === "audio-capture") {
+        setActionError(
+          isRtl
+            ? "لم يتم العثور على ميكروفون متصل بجهازك."
+            : "No microphone was detected on your device."
+        );
+      } else if (code === "network") {
+        setActionError(
+          isRtl
+            ? "تعرّف الصوت يحتاج اتصال إنترنت نشط. تأكد من الاتصال وحاول مجدداً."
+            : "Voice recognition requires an active internet connection. Please retry."
+        );
+      } else if (code === "no-speech") {
+        setActionError(
+          isRtl
+            ? "لم نسمع صوتاً واضحاً — اضغط على الميكروفون وتحدث بصوت واضح."
+            : "No speech detected — tap the microphone and speak clearly."
+        );
+      }
+    };
+
+    rec.onend = () => {
+      // Only clear if this instance is still the active one
+      if (recognitionRef.current === rec) {
+        recognitionRef.current = null;
+        setIsListening(false);
+        setInterimTranscript("");
+      }
+    };
+
+    try {
+      recognitionRef.current = rec;
+      setIsListening(true);
+      rec.start();
+    } catch {
+      recognitionRef.current = null;
+      setIsListening(false);
+    }
+  }
+
+  function handleToggleVoice() {
+    if (isListening) {
+      stopVoiceRecognition();
+      return;
+    }
+    startVoiceRecognition(voiceLang, 0);
+  }
+
+  function handleSwitchVoiceLang(nextLang: "ar" | "en") {
+    setVoiceLang(nextLang);
+    try {
+      localStorage.setItem("mizan_voice_lang", nextLang);
+    } catch {
+      // ignore
+    }
+    if (isListening) {
+      const active = recognitionRef.current;
+      recognitionRef.current = null;
+      try {
+        active?.abort?.();
+        active?.stop();
+      } catch {
+        // ignore
+      }
+      setTimeout(() => startVoiceRecognition(nextLang, 0), 120);
+    }
+  }
+
+  function handleImageSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      setActionError(
+        isRtl
+          ? "يرجى اختيار صورة بصيغة JPEG أو PNG أو WebP فقط."
+          : "Please select a JPEG, PNG, or WebP meal photo."
+      );
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      setActionError(
+        isRtl
+          ? "حجم الصورة كبير جداً (الحد الأقصى 4 ميغابايت)."
+          : "Image is too large (maximum size is 4MB)."
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = dataUrl.indexOf(",");
+      if (commaIdx === -1) return;
+      setActionError(null);
+      setAttachedImage({
+        mimeType: file.type as "image/jpeg" | "image/png" | "image/webp",
+        base64Data: dataUrl.slice(commaIdx + 1),
+        previewUrl: dataUrl,
+        fileName: file.name,
+      });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function sendMessage(textOverride?: string) {
+    if (isListening) stopVoiceRecognition();
+    const text = (textOverride ?? input).trim();
+    const pendingImg = textOverride ? null : attachedImage;
+    if ((!text && !pendingImg) || sending) return;
+
+    const displayUserText =
+      text ||
+      (isRtl
+        ? "📷 صورة وجبة للتحليل الغذائي"
+        : "📷 Meal photo for nutrition analysis");
     const tempId = `temp_${Date.now()}`;
     setInput("");
+    if (pendingImg) setAttachedImage(null);
     setActionError(null);
     setMessages((prev) => [
       ...prev,
-      { id: tempId, clientKey: tempId, role: "user", content: text },
+      { id: tempId, clientKey: tempId, role: "user", content: displayUserText },
     ]);
     setSending(true);
 
@@ -251,6 +595,14 @@ export function ChatWorkspace() {
           conversationId: activeConvId,
           locale,
           localDate: new Date().toISOString().slice(0, 10),
+          ...(pendingImg
+            ? {
+                image: {
+                  mimeType: pendingImg.mimeType,
+                  base64Data: pendingImg.base64Data,
+                },
+              }
+            : {}),
         }),
       });
 
@@ -269,9 +621,13 @@ export function ChatWorkspace() {
           {
             id: `err_${Date.now()}`,
             role: "assistant",
-            content:
-              data.error ||
-              (isRtl ? "حدث خطأ مؤقت، حاول مجدداً." : "Temporary error, please retry."),
+            content: localizeApiError(
+              data.errorCode,
+              data.error,
+              isRtl,
+              "حدث خطأ مؤقت أثناء معالجة الرسالة، يرجى المحاولة مجدداً.",
+              "Temporary error while processing your message, please retry."
+            ),
           },
         ]);
         return;
@@ -329,7 +685,7 @@ export function ChatWorkspace() {
     <div className="flex h-screen w-full overflow-hidden bg-white">
       {/* Desktop Left Sidebar */}
       {leftOpen && (
-        <div className="hidden md:block w-64 shrink-0 h-full mizan-surface-enter">
+        <div className="hidden md:block w-[212px] shrink-0 h-full mizan-surface-enter">
           <ChatSidebar
             isRtl={isRtl}
             toggleLocale={toggleLocale}
@@ -343,6 +699,24 @@ export function ChatWorkspace() {
             onSelectConv={loadConversation}
             onDeleteConv={deleteConversation}
             onLogout={handleLogout}
+            onShareFeedback={() =>
+              setReportModal({
+                open: true,
+                mode: "feedback",
+                category: "general_feedback",
+                feature: "sidebar",
+                contextSnippet: null,
+              })
+            }
+            onReportIssue={() =>
+              setReportModal({
+                open: true,
+                mode: "error_report",
+                category: "application_error",
+                feature: "sidebar",
+                contextSnippet: null,
+              })
+            }
           />
         </div>
       )}
@@ -364,6 +738,24 @@ export function ChatWorkspace() {
               onSelectConv={loadConversation}
               onDeleteConv={deleteConversation}
               onLogout={handleLogout}
+              onShareFeedback={() =>
+                setReportModal({
+                  open: true,
+                  mode: "feedback",
+                  category: "general_feedback",
+                  feature: "sidebar_mobile",
+                  contextSnippet: null,
+                })
+              }
+              onReportIssue={() =>
+                setReportModal({
+                  open: true,
+                  mode: "error_report",
+                  category: "application_error",
+                  feature: "sidebar_mobile",
+                  contextSnippet: null,
+                })
+              }
               onCloseMobile={() => setMobileLeft(false)}
             />
           </div>
@@ -379,7 +771,7 @@ export function ChatWorkspace() {
         <div aria-hidden="true" className="mizan-ambient-orb-accent" />
 
         {/* Top Bar */}
-        <header className="relative z-10 flex h-14 shrink-0 items-center justify-between border-b border-border-warm/80 bg-white/85 backdrop-blur-[6px] px-4 transition-colors duration-200">
+        <header className="relative z-30 flex h-14 shrink-0 items-center justify-between border-b border-border-warm/80 bg-white/85 backdrop-blur-[6px] px-4 transition-colors duration-200">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -400,7 +792,7 @@ export function ChatWorkspace() {
             </button>
             <span className="text-sm font-extrabold text-dark-green flex items-center gap-1.5">
               <Sparkles className="h-4 w-4 text-accent-orange" aria-hidden="true" />
-              {isRtl ? "ميزان AI" : "Mizan AI"}
+              {isRtl ? "ميزانك AI" : "Mizanak AI"}
             </span>
           </div>
 
@@ -416,6 +808,7 @@ export function ChatWorkspace() {
                   : `Guest mode: ${guestRemaining} left`}
               </button>
             )}
+            <NotificationBell isRtl={isRtl} locale={locale} authenticated={Boolean(user)} />
             <button
               type="button"
               onClick={() => setRightOpen((v) => !v)}
@@ -452,13 +845,16 @@ export function ChatWorkspace() {
           </div>
         )}
 
+        {/* Gentle one-time Web Push opt-in prompt for signed-in users (shows only when VAPID configured & permission not yet asked) */}
+        <PushOptInBanner isRtl={isRtl} authenticated={Boolean(user)} />
+
         {/* Onboarding prompt banner for signed-in users who haven't completed their profile yet */}
         {user && dashboard.authenticated && dashboard.profileMeta && !dashboard.profileMeta.onboardingCompleted && (
           <div className="mizan-surface-enter relative z-10 mx-4 mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-accent-orange/35 bg-white/95 px-4 py-2.5 text-xs shadow-xs">
             <p className="font-bold text-dark-green">
               {isRtl
-                ? "أكمل بياناتك ورياضتك أولاً ليحسب لك ميزان السعرات والبروتين والكارب والدهون بدقة!"
-                : "Complete your body metrics & sport first so Mizan calculates your exact daily calories & macros!"}
+                ? "أكمل بياناتك ورياضتك أولاً ليحسب لك ميزانك السعرات والبروتين والكارب والدهون بدقة!"
+                : "Complete your body metrics & sport first so Mizanak calculates your exact daily calories & macros!"}
             </p>
             <Link
               href="/profile"
@@ -488,8 +884,8 @@ export function ChatWorkspace() {
                 <div className="space-y-2">
                   <h1 className="text-2xl sm:text-3xl font-extrabold text-dark-green tracking-tight">
                     {isRtl
-                      ? `أهلاً بك في ميزان${user ? ` يا ${user.name}` : ""}!`
-                      : `Welcome to Mizan${user ? `, ${user.name}` : ""}!`}
+                      ? `أهلاً بك في ميزانك${user ? ` يا ${user.name}` : ""}!`
+                      : `Welcome to Mizanak${user ? `, ${user.name}` : ""}!`}
                   </h1>
                   <p className="mx-auto max-w-lg text-sm text-dark-green/80 leading-relaxed">
                     {isRtl
@@ -621,6 +1017,11 @@ export function ChatWorkspace() {
                           isAuthenticated={Boolean(user)}
                           onMealLogged={refreshDashboard}
                           onRequireAuth={() => setShowAuthGate(true)}
+                          onQuickReply={
+                            m.id === messages[messages.length - 1]?.id && !sending
+                              ? (replyText) => sendMessage(replyText)
+                              : undefined
+                          }
                         />
                       )}
 
@@ -648,6 +1049,22 @@ export function ChatWorkspace() {
                                 ? "نسخ"
                                 : "Copy"}
                           </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReportModal({
+                                open: true,
+                                mode: "error_report",
+                                category: "ai_assistant_error",
+                                feature: "ai_chat_message",
+                                contextSnippet: m.content.slice(0, 400),
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-dark-green/70 hover:bg-off-white hover:text-accent-orange-hover active:scale-95 transition duration-150 cursor-pointer"
+                          >
+                            <Flag className="h-3 w-3" aria-hidden="true" />
+                            {isRtl ? "إبلاغ" : "Report"}
+                          </button>
                         </div>
                       )}
                     </div>
@@ -673,8 +1090,8 @@ export function ChatWorkspace() {
                         </span>
                         <span className="text-primary-green">
                           {isRtl
-                            ? "ميزان يحلّل المعلومات الغذائية..."
-                            : "Mizan is analyzing nutrition data..."}
+                            ? "ميزانك يحلّل المعلومات الغذائية..."
+                            : "Mizanak is analyzing nutrition data..."}
                         </span>
                       </div>
                     </motion.div>
@@ -688,6 +1105,87 @@ export function ChatWorkspace() {
 
         {/* Message Composer */}
         <div className="relative z-10 shrink-0 border-t border-border-warm/60 bg-white/90 backdrop-blur-[6px] px-3 pt-3 pb-5 sm:px-4 sm:pt-3.5 sm:pb-6">
+          {isListening && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mizan-surface-enter mx-auto mb-2 flex max-w-3xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50/95 px-3.5 py-2 text-xs"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-pulse shrink-0" aria-hidden="true" />
+                <span className="font-bold text-red-900">
+                  {voiceLang === "ar"
+                    ? isRtl
+                      ? "جارٍ الاستماع بالعربية... تحدث الآن"
+                      : "Listening in Arabic... speak now"
+                    : isRtl
+                    ? "جارٍ الاستماع بالإنجليزية... تحدث الآن"
+                    : "Listening in English... speak now"}
+                </span>
+                {interimTranscript && (
+                  <span className="hidden sm:inline truncate max-w-[220px] text-[11px] text-red-800/80">
+                    «{interimTranscript}»
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div className="inline-flex rounded-xl border border-red-200 bg-white p-0.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchVoiceLang("ar")}
+                    className={`rounded-lg px-2 py-0.5 transition cursor-pointer ${
+                      voiceLang === "ar"
+                        ? "bg-primary-green text-white"
+                        : "text-dark-green/80 hover:bg-off-white"
+                    }`}
+                  >
+                    عربي
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchVoiceLang("en")}
+                    className={`rounded-lg px-2 py-0.5 transition cursor-pointer ${
+                      voiceLang === "en"
+                        ? "bg-primary-green text-white"
+                        : "text-dark-green/80 hover:bg-off-white"
+                    }`}
+                  >
+                    EN
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={stopVoiceRecognition}
+                  className="rounded-xl bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700 transition cursor-pointer"
+                >
+                  {isRtl ? "إيقاف" : "Stop"}
+                </button>
+              </div>
+            </div>
+          )}
+          {attachedImage && (
+            <div className="mx-auto mb-2 flex max-w-3xl items-center justify-between gap-2 rounded-2xl border border-primary-green/25 bg-off-white px-3 py-2 text-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={attachedImage.previewUrl}
+                  alt={isRtl ? "معاينة صورة الوجبة" : "Meal photo preview"}
+                  className="h-10 w-10 rounded-xl object-cover border border-border-warm shrink-0"
+                />
+                <span className="truncate font-semibold text-dark-green">
+                  {attachedImage.fileName}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAttachedImage(null)}
+                aria-label={isRtl ? "إزالة الصورة" : "Remove photo"}
+                className="rounded-lg p-1 text-dark-green/70 hover:bg-white hover:text-red-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -695,10 +1193,56 @@ export function ChatWorkspace() {
             }}
             className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-border-warm bg-off-white/95 p-2 shadow-[0_2px_10px_-4px_rgba(15,61,38,0.08)] focus-within:border-primary-green/75 focus-within:bg-white focus-within:ring-2 focus-within:ring-primary-green/15 focus-within:shadow-[0_8px_24px_-10px_rgba(15,61,38,0.16)] transition-all duration-200 ease-out"
           >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={handleImageSelect}
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={sending}
+              aria-label={isRtl ? "إرفاق صورة وجبة" : "Attach meal photo"}
+              title={isRtl ? "صورة وجبة (JPEG/PNG/WebP)" : "Attach meal photo"}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border-warm bg-white text-dark-green/80 hover:border-primary-green/50 hover:text-primary-green transition cursor-pointer disabled:opacity-45"
+            >
+              <ImagePlus className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleVoice}
+              disabled={sending}
+              aria-pressed={isListening}
+              aria-label={
+                isListening
+                  ? isRtl ? "إيقاف التسجيل الصوتي" : "Stop voice input"
+                  : isRtl ? "التحدث بالصوت" : "Voice input"
+              }
+              title={
+                isListening
+                  ? isRtl ? "جارٍ الاستماع... اضغط للإيقاف" : "Listening... click to stop"
+                  : isRtl ? "سجّل وجبتك بصوتك" : "Speak your meal"
+              }
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer disabled:opacity-45 ${
+                isListening
+                  ? "border-red-500 bg-red-600 text-white animate-pulse"
+                  : "border-border-warm bg-white text-dark-green/80 hover:border-primary-green/50 hover:text-primary-green"
+              }`}
+            >
+              {isListening ? (
+                <MicOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Mic className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
             <textarea
               ref={textareaRef}
               rows={1}
-              aria-label={isRtl ? "رسالتك إلى مساعد ميزان" : "Message to Mizan AI"}
+              aria-label={isRtl ? "رسالتك إلى مساعد ميزانك" : "Message to Mizan AI"}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
@@ -716,7 +1260,7 @@ export function ChatWorkspace() {
             />
             <button
               type="submit"
-              disabled={sending || !input.trim()}
+              disabled={sending || (!input.trim() && !attachedImage)}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-orange text-white shadow-xs hover:bg-accent-orange-hover hover:scale-[1.03] active:scale-[0.95] disabled:scale-100 disabled:shadow-none disabled:opacity-45 transition-all duration-150 cursor-pointer"
               aria-label={isRtl ? "إرسال الرسالة" : "Send message"}
             >
@@ -725,18 +1269,19 @@ export function ChatWorkspace() {
           </form>
           <p className="mx-auto mt-2.5 max-w-3xl text-center text-[11px] font-medium text-dark-green/80">
             {isRtl
-              ? "ميزان — رفيقك الذكي لتغذية متوازنة وأداء رياضي أدق كل يوم · التقديرات إرشادية ولا تغني عن استشارة الطبيب"
-              : "Mizan — Your intelligent companion for balanced nutrition & athletic performance · Guidance only, not medical advice"}
+              ? "ميزانك — رفيقك الذكي لتغذية متوازنة وأداء رياضي أدق كل يوم · التقديرات إرشادية ولا تغني عن استشارة الطبيب"
+              : "Mizanak — Your intelligent companion for balanced nutrition & athletic performance · Guidance only, not medical advice"}
           </p>
         </div>
       </main>
 
       {/* Desktop Right Contextual Panel */}
       {rightOpen && (
-        <div className="hidden lg:block w-80 shrink-0 h-full mizan-surface-enter">
+        <div className="hidden lg:block w-[272px] shrink-0 h-full mizan-surface-enter">
           <NutritionPanel
             data={dashboard}
             isRtl={isRtl}
+            isAuthenticated={Boolean(user)}
             onDeleteMeal={handleDeleteMeal}
             onEditMeal={handleEditMeal}
             onToggleActivity={handleToggleActivity}
@@ -749,7 +1294,7 @@ export function ChatWorkspace() {
       {mobileRight && (
         <div className="fixed inset-0 z-50 flex justify-end lg:hidden bg-black/30 transition-opacity duration-200">
           <div className="flex-1" onClick={() => setMobileRight(false)} />
-          <div className="w-80 h-full bg-off-white shadow-xl mizan-surface-enter">
+          <div className="w-72 h-full bg-off-white shadow-xl mizan-surface-enter">
             <NutritionPanel
               data={dashboard}
               isRtl={isRtl}
@@ -813,6 +1358,17 @@ export function ChatWorkspace() {
           </div>
         </div>
       )}
+      <ReportIssueModal
+        key={`${reportModal.open}-${reportModal.mode}-${reportModal.category}-${reportModal.feature}`}
+        isOpen={reportModal.open}
+        isRtl={isRtl}
+        initialMode={reportModal.mode}
+        defaultCategory={reportModal.category}
+        defaultFeature={reportModal.feature}
+        contextSnippet={reportModal.contextSnippet}
+        isAuthenticated={Boolean(user)}
+        onClose={() => setReportModal((prev) => ({ ...prev, open: false }))}
+      />
     </div>
   );
 }

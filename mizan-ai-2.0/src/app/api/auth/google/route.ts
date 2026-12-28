@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { createHash, randomBytes } from "crypto";
 import { getEnvClean, getAppOrigin } from "@/lib/security/env";
 import { checkRateLimitDistributed, getClientIp } from "@/lib/security/rate-limit";
+import { logEvent } from "@/lib/security/logger";
 
 function toBase64Url(buf: Buffer): string {
   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -18,17 +19,21 @@ export async function GET(req: Request) {
     );
   }
 
+  const { origin, isLocal } = getAppOrigin(req);
   const clientId = getEnvClean("GOOGLE_CLIENT_ID");
-  if (!clientId) {
-    return NextResponse.json({ error: "Google sign-in is not configured." }, { status: 500 });
+  const clientSecret = getEnvClean("GOOGLE_CLIENT_SECRET");
+  if (!clientId || !clientSecret) {
+    logEvent("error", "google_oauth_not_configured", {
+      hasClientId: Boolean(clientId),
+      hasClientSecret: Boolean(clientSecret),
+    });
+    return NextResponse.redirect(`${origin}/sign-in?error=oauth_config`);
   }
 
-  const { origin, isLocal } = getAppOrigin(req);
   const state = randomBytes(24).toString("hex");
   const codeVerifier = toBase64Url(randomBytes(32));
   const codeChallenge = toBase64Url(createHash("sha256").update(codeVerifier).digest());
 
-  const cookieStore = await cookies();
   const cookieOpts = {
     httpOnly: true,
     sameSite: "lax" as const,
@@ -36,6 +41,9 @@ export async function GET(req: Request) {
     path: "/",
     maxAge: 600,
   };
+
+  // Set via both cookies() store and response.cookies for maximum compatibility across runtimes & tests
+  const cookieStore = await cookies();
   cookieStore.set("google_oauth_state", state, cookieOpts);
   cookieStore.set("google_oauth_verifier", codeVerifier, cookieOpts);
 
@@ -51,7 +59,10 @@ export async function GET(req: Request) {
     prompt: "select_account",
   });
 
-  return NextResponse.redirect(
+  const res = NextResponse.redirect(
     `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`
   );
+  res.cookies.set("google_oauth_state", state, cookieOpts);
+  res.cookies.set("google_oauth_verifier", codeVerifier, cookieOpts);
+  return res;
 }

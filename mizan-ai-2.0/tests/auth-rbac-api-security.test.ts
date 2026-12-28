@@ -571,4 +571,78 @@ describe("Phase 4: API Input Validation, UUID Enforcement & Malformed Payload Ha
       process.env.NEXT_PUBLIC_APP_URL = prev;
     }
   });
+
+  it("Auth regression: Google OAuth initiation redirects to oauth_config when secret is missing, and sets cookies directly on redirect response", async () => {
+    const prevSecret = process.env.GOOGLE_CLIENT_SECRET;
+    try {
+      process.env.GOOGLE_CLIENT_SECRET = "";
+      const resMissing = await googleAuthGet(
+        new Request("https://mizan-ai.app/api/auth/google", { headers: { host: "mizan-ai.app" } })
+      );
+      expect(resMissing.status).toBe(307);
+      expect(resMissing.headers.get("location")).toBe("https://mizan-ai.app/sign-in?error=oauth_config");
+
+      process.env.GOOGLE_CLIENT_SECRET = "test-google-secret";
+      const resOk = await googleAuthGet(
+        new Request("https://mizan-ai.app/api/auth/google", { headers: { host: "mizan-ai.app" } })
+      );
+      expect(resOk.status).toBe(307);
+      expect(mockState.cookies.has("google_oauth_state")).toBe(true);
+      expect(mockState.cookies.has("google_oauth_verifier")).toBe(true);
+    } finally {
+      process.env.GOOGLE_CLIENT_SECRET = prevSecret;
+    }
+  });
+
+  it("Auth regression: Google OAuth callback maps access_denied to oauth_cancelled and missing state to oauth_state", async () => {
+    const deniedRes = await googleCallbackGet(
+      new Request("https://mizan-ai.app/api/auth/google/callback?error=access_denied", {
+        headers: { host: "mizan-ai.app" },
+      })
+    );
+    expect(deniedRes.status).toBe(307);
+    expect(deniedRes.headers.get("location")).toBe("https://mizan-ai.app/sign-in?error=oauth_cancelled");
+
+    const noStateRes = await googleCallbackGet(
+      new Request("https://mizan-ai.app/api/auth/google/callback?code=abc&state=xyz", {
+        headers: { host: "mizan-ai.app" },
+      })
+    );
+    expect(noStateRes.status).toBe(307);
+    expect(noStateRes.headers.get("location")).toBe("https://mizan-ai.app/sign-in?error=oauth_state");
+  });
+
+  it("Auth regression: sign-up and sign-in return structured errorCode values for localized UI mapping", async () => {
+    const weakPwRes = await signUpPost(
+      new Request("https://mizan-ai.app/api/auth/sign-up", {
+        method: "POST",
+        headers: {
+          host: "mizan-ai.app",
+          origin: "https://mizan-ai.app",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "Test User",
+          email: "weak@example.com",
+          password: "onlyletters",
+        }),
+      })
+    );
+    expect(weakPwRes.status).toBe(400);
+    expect((await weakPwRes.json()).errorCode).toBe("WEAK_PASSWORD");
+
+    const badOriginRes = await signInPost(
+      new Request("https://mizan-ai.app/api/auth/sign-in", {
+        method: "POST",
+        headers: {
+          host: "mizan-ai.app",
+          origin: "https://evil.example",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ email: "a@b.com", password: "Password123" }),
+      })
+    );
+    expect(badOriginRes.status).toBe(403);
+    expect((await badOriginRes.json()).errorCode).toBe("INVALID_ORIGIN");
+  });
 });

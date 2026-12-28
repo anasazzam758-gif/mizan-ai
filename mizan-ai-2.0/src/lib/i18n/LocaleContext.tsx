@@ -32,8 +32,25 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem("mizan_locale", locale);
   }, [locale]);
 
-  const toggleLocale = () => setLocaleState((prev) => (prev === "ar" ? "en" : "ar"));
-  const setLocale = (loc: Locale) => setLocaleState(loc);
+  const syncNotificationLanguage = (loc: Locale) => {
+    // Best-effort sync to user's notification preferences if signed in (silently ignored for guests)
+    fetch("/api/notifications/preferences", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language: loc }),
+    }).catch(() => {});
+  };
+
+  const toggleLocale = () =>
+    setLocaleState((prev) => {
+      const next: Locale = prev === "ar" ? "en" : "ar";
+      syncNotificationLanguage(next);
+      return next;
+    });
+  const setLocale = (loc: Locale) => {
+    setLocaleState(loc);
+    syncNotificationLanguage(loc);
+  };
 
   return (
     <LocaleContext.Provider

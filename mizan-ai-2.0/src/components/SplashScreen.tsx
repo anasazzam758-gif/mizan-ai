@@ -36,10 +36,10 @@ export function SplashScreen() {
         <MizanLogo size={64} className="shadow-lg rounded-2xl animate-pulse" />
         <div className="text-center">
           <p className="text-2xl font-extrabold tracking-tight text-dark-green">
-            ميزان <span className="text-accent-orange">AI</span>
+            ميزانك <span className="text-accent-orange">AI</span>
           </p>
           <p className="mt-1 text-xs font-medium text-dark-green/75">
-            Mizan — AI Nutrition Coach
+            Mizanak — AI Nutrition Coach
           </p>
         </div>
         <div className="mt-1 h-1.5 w-36 overflow-hidden rounded-full bg-off-white border border-border-warm">

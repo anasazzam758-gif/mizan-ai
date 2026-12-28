@@ -397,34 +397,51 @@ body {
   }
 }
 
+@keyframes mizan-x-flare-pulse {
+  0%,
+  100% {
+    transform: scale(0.92) rotate(0deg);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.16) rotate(45deg);
+    opacity: 1;
+  }
+}
+
 .mizan-flame-stage-0 {
-  opacity: 0.45;
+  opacity: 0.82;
   transform: scale(0.92);
   transition: transform 350ms cubic-bezier(0.22, 1, 0.36, 1), opacity 350ms ease, filter 350ms ease;
 }
 
 .mizan-flame-stage-1 {
-  opacity: 0.85;
-  filter: drop-shadow(0 0 6px rgba(249, 115, 22, 0.25));
+  opacity: 0.96;
+  filter: drop-shadow(0 0 8px rgba(234, 179, 8, 0.55));
   transition: transform 350ms cubic-bezier(0.22, 1, 0.36, 1), opacity 350ms ease, filter 350ms ease;
 }
 
 .mizan-flame-stage-2 {
-  opacity: 0.95;
-  filter: drop-shadow(0 0 10px rgba(249, 115, 22, 0.42));
-  animation: mizan-flame-breathe 3s ease-in-out infinite;
+  opacity: 1;
+  filter: drop-shadow(0 0 12px rgba(249, 115, 22, 0.65));
+  animation: mizan-flame-breathe 2.6s ease-in-out infinite;
 }
 
 .mizan-flame-stage-3 {
   opacity: 1;
-  filter: drop-shadow(0 0 14px rgba(194, 65, 12, 0.55));
-  animation: mizan-flame-breathe 2.2s ease-in-out infinite;
+  filter: drop-shadow(0 0 16px rgba(220, 38, 38, 0.72));
+  animation: mizan-flame-breathe 2s ease-in-out infinite;
 }
 
 .mizan-flame-stage-4 {
   opacity: 1;
-  filter: drop-shadow(0 0 18px rgba(249, 115, 22, 0.7));
-  animation: mizan-flame-intense 1.8s ease-in-out infinite;
+  filter: drop-shadow(0 0 12px rgba(250, 204, 21, 0.85))
+    drop-shadow(0 0 24px rgba(220, 38, 38, 0.88));
+  animation: mizan-flame-intense 1.5s ease-in-out infinite;
+}
+
+.mizan-flame-x-flare {
+  animation: mizan-x-flare-pulse 1.9s ease-in-out infinite;
 }
 
 .mizan-flame-celebrate-ring {
@@ -452,6 +469,7 @@ body {
   .mizan-flame-stage-2,
   .mizan-flame-stage-3,
   .mizan-flame-stage-4,
+  .mizan-flame-x-flare,
   .mizan-flame-celebrate-ring {
     animation: none !important;
     transition: none !important;

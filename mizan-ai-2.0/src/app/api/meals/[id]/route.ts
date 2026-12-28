@@ -8,6 +8,7 @@ import { verifySameOrigin } from "@/lib/security/csrf";
 import { checkRateLimitDistributed } from "@/lib/security/rate-limit";
 import { invalidateUserReadCaches } from "@/lib/cache/user-cache";
 import { syncDailyFlameSummarySafe } from "@/lib/activity/flame-summary";
+import { recordAppError } from "@/lib/monitoring/error-tracker";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_STORE = { "Cache-Control": "no-store, private" };
@@ -98,7 +99,17 @@ export async function PATCH(
     }
     invalidateUserReadCaches(user.id);
     return NextResponse.json({ meal: updated }, { headers: NO_STORE });
-  } catch {
+  } catch (err) {
+    await recordAppError({
+      route: "PATCH /api/meals/[id]",
+      errorCode: "MEAL_UPDATE_FAILED",
+      message: err instanceof Error ? err.message : String(err),
+      statusCode: 500,
+      userId: user.id,
+      userEmail: user.email,
+      userName: user.name,
+      userAgent: req.headers.get("user-agent"),
+    });
     return NextResponse.json({ error: "Failed to update meal." }, { status: 500, headers: NO_STORE });
   }
 }
@@ -140,7 +151,17 @@ export async function DELETE(
     }
     invalidateUserReadCaches(user.id);
     return NextResponse.json({ ok: true }, { headers: NO_STORE });
-  } catch {
+  } catch (err) {
+    await recordAppError({
+      route: "DELETE /api/meals/[id]",
+      errorCode: "MEAL_DELETE_FAILED",
+      message: err instanceof Error ? err.message : String(err),
+      statusCode: 500,
+      userId: user.id,
+      userEmail: user.email,
+      userName: user.name,
+      userAgent: req.headers.get("user-agent"),
+    });
     return NextResponse.json({ error: "Failed to delete meal." }, { status: 500, headers: NO_STORE });
   }
 }

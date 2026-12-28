@@ -9,7 +9,7 @@ test.describe("Mizan AI 2.0 — 12 Core E2E User Journeys & Error States", () =>
     await page.goto("/");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
-    const composer = page.getByRole("textbox");
+    const composer = page.getByRole("textbox", { name: /Message to Mizan AI|رسالتك إلى مساعد ميزان/ });
     await expect(composer).toBeVisible();
 
     // Send 3 guest messages sequentially (waiting for each /api/chat response), then 4th triggers Auth Gate modal (HTTP 402)
@@ -87,7 +87,7 @@ test.describe("Mizan AI 2.0 — 12 Core E2E User Journeys & Error States", () =>
     await expect(page.getByText("Boiled Chicken Breast")).not.toBeVisible();
 
     // J9: Use AI assistant
-    const composer = page.getByRole("textbox");
+    const composer = page.getByRole("textbox", { name: /Message to Mizan AI|رسالتك إلى مساعد ميزان/ });
     await composer.fill("كم سعرة في 100 غرام تفاح أخضر؟");
     const chatResPromise = page.waitForResponse(
       (res) => res.url().includes("/api/chat") && res.request().method() === "POST",
@@ -167,12 +167,37 @@ test.describe("Mizan AI 2.0 — 12 Core E2E User Journeys & Error States", () =>
     const afterUndo = await undoRes.json();
     expect(afterUndo.todaySummary.completedCount).toBe(3);
 
-    // J12: User logs out & verify /api/activities enforces 401 when unauthenticated
+    // J12: User logs out via Settings vertical nav & verify /api/activities enforces 401 when unauthenticated
     await page.goto("/");
+    await page.getByRole("button", { name: /Settings|الإعدادات/ }).click();
     await page.getByRole("button", { name: /Sign Out|خروج/ }).click();
     await page.waitForURL("**/sign-in");
     const unauthAct = await page.request.get("/api/activities");
     expect(unauthAct.status()).toBe(401);
+
+    // Auth regression: duplicate email registration returns 409 EMAIL_EXISTS, invalid login returns 401, valid login succeeds & persists after reload
+    const dupSignUp = await page.request.post("/api/auth/sign-up", {
+      headers: { Origin: actOrigin },
+      data: { name: "Duplicate User", email: testUserEmail, password: TEST_USER_PASS },
+    });
+    expect(dupSignUp.status()).toBe(409);
+    expect((await dupSignUp.json()).errorCode).toBe("EMAIL_EXISTS");
+
+    const badLogin = await page.request.post("/api/auth/sign-in", {
+      headers: { Origin: actOrigin },
+      data: { email: testUserEmail, password: "WrongPassword999!" },
+    });
+    expect(badLogin.status()).toBe(401);
+    expect((await badLogin.json()).errorCode).toBe("INVALID_CREDENTIALS");
+
+    await page.goto("/sign-in");
+    await page.getByLabel(/Email|البريد/).fill(testUserEmail);
+    await page.getByLabel(/Password|كلمة المرور/).fill(TEST_USER_PASS);
+    await page.getByRole("button", { name: /Sign In|دخول/ }).click();
+    await page.waitForURL("**/");
+    await page.reload();
+    const meAfterReload = await (await page.request.get("/api/auth/me")).json();
+    expect(meAfterReload.user?.email).toBe(testUserEmail);
   });
 
   test("J10: Admin manages food database entries (requires ADMIN_EMAIL/ADMIN_PASSWORD in staging)", async ({ page }) => {
@@ -189,7 +214,7 @@ test.describe("Mizan AI 2.0 — 12 Core E2E User Journeys & Error States", () =>
     await page.addInitScript(() => sessionStorage.setItem("mizan_splash_seen", "1"));
     await page.route("**/api/chat", (route) => route.abort());
     await page.goto("/");
-    const composer = page.getByRole("textbox");
+    const composer = page.getByRole("textbox", { name: /Message to Mizan AI|رسالتك إلى مساعد ميزان/ });
     await composer.fill("مرحبا");
     await composer.press("Enter");
     await expect(page.getByText(/تعذر الاتصال بالخادم|Network connection failed/)).toBeVisible();
