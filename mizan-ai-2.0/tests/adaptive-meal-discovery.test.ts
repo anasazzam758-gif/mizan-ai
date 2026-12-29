@@ -464,4 +464,93 @@ describe("Smart Stopping, Uncertainty ('ما بعرف'), Immediate Calc ('خلص
     expect(grandTotal.calories).toBeLessThan(1500);
     expect(grandTotal.protein).toBeGreaterThan(75);
   });
+
+  it("Regression: meal_confirmation card is NEVER dropped when Gemini sends null for servings/totalRecipeWeightGrams/consumedWeightGrams", async () => {
+    const out = await runNutritionOrchestrator(
+      makeCtx({ userMessage: "منقوشة زعتر 175 غرام" }),
+      {
+        searchFoodsWithResolutionFn: emptySearch,
+        callGeminiFn: async () => ({
+          ok: true,
+          text: JSON.stringify({
+            reply: "صحتين! هذه السعرات التقريبية لمنقوشة الزعتر (175 غرام) جاهزة للتأكيد والتسجيل:",
+            card: {
+              type: "meal_confirmation",
+              data: {
+                name: "منقوشة زعتر",
+                mealType: null,
+                quantityGrams: "175g",
+                calories: 500,
+                protein: 14,
+                carbs: 65,
+                fat: 20,
+                source: "estimate",
+                matchedFoodId: null,
+                servings: null,
+                totalRecipeWeightGrams: null,
+                consumedWeightGrams: null,
+                isApproximateRecipe: true,
+                ingredients: [
+                  {
+                    name: "منقوشة زعتر",
+                    quantityGrams: 175,
+                    unit: null,
+                    unitCount: null,
+                    state: "toasted_flatbread", // unexpected enum value must safely fallback to "unknown"
+                    role: "main_dish", // unexpected role must safely fallback to "base"
+                    isApproximate: true,
+                  },
+                ],
+              },
+            },
+          }),
+        }),
+      }
+    );
+
+    expect(out.structuredCard).not.toBeNull();
+    expect(out.structuredCard?.type).toBe("meal_confirmation");
+    expect(Number(out.structuredCard?.data?.calories)).toBeGreaterThan(400);
+    expect(Number(out.structuredCard?.data?.quantityGrams)).toBe(175);
+  });
+
+  it("Regression: decomposed manoushe (عجينة منقوشة + زعتر + زيت زيتون) resolves dough macros accurately instead of 0g protein / 0g carbs", async () => {
+    const out = await runNutritionOrchestrator(
+      makeCtx({ userMessage: "منقوشة زعتر 175 غرام" }),
+      {
+        searchFoodsWithResolutionFn: emptySearch,
+        callGeminiFn: async () => ({
+          ok: true,
+          text: JSON.stringify({
+            reply: "صحتين! حسبت لك منقوشة الزعتر (175 غرام):",
+            card: {
+              type: "meal_confirmation",
+              data: {
+                name: "منقوشة زعتر",
+                mealType: "breakfast",
+                quantityGrams: 175,
+                calories: 500,
+                protein: 12,
+                carbs: 65,
+                fat: 20,
+                source: "estimate",
+                isApproximateRecipe: true,
+                ingredients: [
+                  { name: "عجينة منقوشة", quantityGrams: 120, state: "baked", role: "base", isApproximate: true },
+                  { name: "خلطة زعتر", quantityGrams: 20, state: "dry", role: "other", isApproximate: true },
+                  { name: "زيت زيتون", quantityGrams: 15, state: "unknown", role: "oil_fat", isApproximate: true },
+                ],
+              },
+            },
+          }),
+        }),
+      }
+    );
+
+    expect(out.structuredCard?.type).toBe("meal_confirmation");
+    expect(Number(out.structuredCard?.data?.protein)).toBeGreaterThan(10);
+    expect(Number(out.structuredCard?.data?.carbs)).toBeGreaterThan(55);
+    expect(Number(out.structuredCard?.data?.fat)).toBeGreaterThan(15);
+    expect(Number(out.structuredCard?.data?.calories)).toBeGreaterThan(450);
+  });
 });

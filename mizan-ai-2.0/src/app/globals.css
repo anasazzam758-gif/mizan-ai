@@ -15,8 +15,10 @@
   --color-macro-fat: #0F3D26;
 }
 
+:root,
 html {
   scroll-behavior: smooth;
+  color-scheme: light only;
 }
 
 body {

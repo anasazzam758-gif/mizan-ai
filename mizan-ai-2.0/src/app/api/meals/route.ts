@@ -48,7 +48,8 @@ export async function GET(req: Request) {
         .select({ timezone: userProfiles.timezone })
         .from(userProfiles)
         .where(eq(userProfiles.userId, user.id))
-        .limit(1);
+        .limit(1)
+        .catch(() => []);
       date = getLocalDateString(profile?.timezone);
     }
 
@@ -101,7 +102,8 @@ export async function POST(req: Request) {
         .select({ timezone: userProfiles.timezone })
         .from(userProfiles)
         .where(eq(userProfiles.userId, user.id))
-        .limit(1);
+        .limit(1)
+        .catch(() => []);
       loggedDate = getLocalDateString(profile?.timezone);
     }
 
@@ -147,23 +149,42 @@ export async function POST(req: Request) {
       }
     }
 
-    const [created] = await db
-      .insert(meals)
-      .values({
-        userId: user.id,
-        name: d.name,
-        mealType: d.mealType,
-        quantityGrams: d.quantityGrams,
-        calories,
-        protein,
-        carbs,
-        fat,
-        fiber,
-        source: verifiedSource,
-        idempotencyKey: d.idempotencyKey ?? null,
-        loggedDate,
-      })
-      .returning();
+    let created;
+    try {
+      const [inserted] = await db
+        .insert(meals)
+        .values({
+          userId: user.id,
+          name: d.name,
+          mealType: d.mealType,
+          quantityGrams: d.quantityGrams,
+          calories,
+          protein,
+          carbs,
+          fat,
+          fiber,
+          source: verifiedSource,
+          idempotencyKey: d.idempotencyKey ?? null,
+          loggedDate,
+        })
+        .returning();
+      created = inserted;
+    } catch (insertErr) {
+      const code =
+        (insertErr as { code?: string; cause?: { code?: string } })?.code ||
+        (insertErr as { cause?: { code?: string } })?.cause?.code;
+      if (code === "23505" && d.idempotencyKey) {
+        const [existing] = await db
+          .select()
+          .from(meals)
+          .where(and(eq(meals.userId, user.id), eq(meals.idempotencyKey, d.idempotencyKey)))
+          .limit(1);
+        if (existing) {
+          return NextResponse.json({ meal: existing, duplicate: true }, { headers: NO_STORE });
+        }
+      }
+      throw insertErr;
+    }
 
     await syncDailyFlameSummarySafe(user.id, loggedDate);
     invalidateUserReadCaches(user.id);

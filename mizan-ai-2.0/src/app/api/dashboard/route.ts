@@ -59,6 +59,7 @@ export async function GET(req: Request) {
             primarySport?: string | null;
             goal?: string | null;
             timezone?: string | null;
+            weightKg?: number | null;
             activityGoals?: unknown;
           }
         | undefined;
@@ -83,7 +84,7 @@ export async function GET(req: Request) {
         });
         const rows = (await neonSql`
           SELECT daily_calorie_target, daily_protein_target, daily_carbs_target,
-                 daily_fat_target, onboarding_completed, goal
+                 daily_fat_target, onboarding_completed, goal, weight_kg
           FROM mizan_profiles
           WHERE user_id = ${user.id}::uuid
           LIMIT 1
@@ -98,6 +99,7 @@ export async function GET(req: Request) {
             goal: rows[0].goal ? String(rows[0].goal) : "maintain",
             primarySport: "general_fitness",
             timezone: "Asia/Beirut",
+            weightKg: rows[0].weight_kg !== null && rows[0].weight_kg !== undefined ? Number(rows[0].weight_kg) : null,
             activityGoals: null,
           };
         }
@@ -244,6 +246,7 @@ export async function GET(req: Request) {
           primarySport: profile?.primarySport || "general_fitness",
           goal: profile?.goal || "maintain",
           timezone: profile?.timezone || "Asia/Beirut",
+          weightKg: profile?.weightKg ?? null,
         },
         activity: {
           date: effectiveDate,

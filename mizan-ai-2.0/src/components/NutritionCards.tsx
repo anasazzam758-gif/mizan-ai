@@ -590,6 +590,10 @@ export function NutritionCard({
             idempotencyKey: `msg_${messageId}`,
           }),
         });
+        if (res.status === 401) {
+          onRequireAuth();
+          return;
+        }
         if (res.ok) {
           setLogged(true);
           onMealLogged();

@@ -48,14 +48,27 @@ export const INGREDIENT_ROLES = [
   "dessert",
 ] as const;
 
+const nullablePositiveNum = (max: number) =>
+  z.preprocess(
+    (v) => {
+      if (v === null || v === undefined || v === "" || v === "null") return null;
+      if (typeof v === "string") {
+        const cleaned = Number(v.replace(/[^\d.]/g, ""));
+        return Number.isFinite(cleaned) ? cleaned : null;
+      }
+      return v;
+    },
+    z.number().finite().min(0).max(max).nullable().optional().catch(null)
+  );
+
 export const ingredientInputSchema = z.object({
   name: z.string().trim().min(1).max(120),
-  quantityGrams: z.number().finite().min(0).max(5000).nullable().optional(),
-  unit: z.string().trim().max(40).nullable().optional(),
-  unitCount: z.number().finite().min(0).max(100).nullable().optional(),
-  state: z.enum(INGREDIENT_STATES).optional().default("unknown"),
-  role: z.enum(INGREDIENT_ROLES).optional().default("base"),
-  isApproximate: z.boolean().optional().default(false),
+  quantityGrams: nullablePositiveNum(5000),
+  unit: z.string().trim().max(40).nullable().optional().catch(null),
+  unitCount: nullablePositiveNum(100),
+  state: z.enum(INGREDIENT_STATES).optional().default("unknown").catch("unknown"),
+  role: z.enum(INGREDIENT_ROLES).optional().default("base").catch("base"),
+  isApproximate: z.boolean().optional().default(false).catch(false),
 });
 
 export type IngredientInput = z.infer<typeof ingredientInputSchema>;
@@ -730,6 +743,36 @@ const INGREDIENT_REFERENCE_TABLE: ReferenceNutrientEntry[] = [
     fat: 11.8,
     fiber: 3.1,
     defaultUnitGrams: 150,
+  },
+  {
+    id: "ref-manoushe-dough",
+    nameEn: "Baked Flatbread / Manoushe Dough",
+    nameAr: "عجينة منقوشة / عجينة خبز",
+    aliases: [
+      "manoushe dough",
+      "flatbread dough",
+      "pizza dough",
+      "bread dough",
+      "pastry dough",
+      "baked dough",
+      "dough",
+      "عجينة منقوشة",
+      "عجينة منقوشه",
+      "عجينة مناقيش",
+      "عجينة فطائر",
+      "عجينة بيتزا",
+      "عجينة خبز",
+      "عجينة",
+      "عجينه",
+      "عجين",
+    ],
+    state: "baked",
+    calories: 270,
+    protein: 8.5,
+    carbs: 52.0,
+    fat: 2.5,
+    fiber: 2.2,
+    defaultUnitGrams: 120,
   },
   {
     id: "ref-maamoul-date",

@@ -12,6 +12,7 @@ import { NotificationBell } from "./NotificationBell";
 import { PushOptInBanner } from "./PushOptInBanner";
 import { MizanLogo } from "./MizanLogo";
 import { localizeApiError } from "@/lib/i18n/error-messages";
+import { mergeSpeechResults, mergeSpeechText } from "@/lib/voice/speech-merge";
 import type { ReportCategory, SubmissionType } from "@/lib/monitoring/user-reports";
 import type { ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
 import { getFlameMotivation } from "@/lib/activity/activity-engine";
@@ -83,6 +84,8 @@ export function ChatWorkspace() {
   const voiceRetryIdxRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
+  const [loadingConv, setLoadingConv] = useState(false);
+  const convLoadSeqRef = useRef(0);
   const [guestRemaining, setGuestRemaining] = useState<number | null>(3);
   const [showAuthGate, setShowAuthGate] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -250,15 +253,35 @@ export function ChatWorkspace() {
   }, [showAuthGate]);
 
   async function loadConversation(id: string) {
+    const seq = ++convLoadSeqRef.current;
+    setLoadingConv(true);
+    setActionError(null);
     try {
-      const res = await fetch(`/api/conversations/${id}`);
+      const res = await fetch(`/api/conversations/${id}`, { cache: "no-store" });
+      if (seq !== convLoadSeqRef.current) return;
       if (res.ok) {
         const data = await res.json();
         setActiveConvId(id);
-        setMessages(data.messages || []);
+        setMessages(Array.isArray(data.messages) ? data.messages : []);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setActionError(
+          localizeApiError(
+            errData.errorCode,
+            errData.error,
+            isRtl,
+            "تعذر تحميل هذه المحادثة. جرّب مرة أخرى.",
+            "Failed to load this conversation. Please try again."
+          )
+        );
       }
     } catch {
-      setActionError(isRtl ? "تعذر تحميل المحادثة." : "Failed to load conversation.");
+      if (seq !== convLoadSeqRef.current) return;
+      setActionError(isRtl ? "تعذر الاتصال لتحميل المحادثة." : "Network error loading conversation.");
+    } finally {
+      if (seq === convLoadSeqRef.current) {
+        setLoadingConv(false);
+      }
     }
   }
 
@@ -400,33 +423,23 @@ export function ChatWorkspace() {
       voiceFinalRef.current = "";
     }
 
+    const isAndroid =
+      typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent || "");
+
     const rec = new SpeechRec();
     rec.lang = langCode;
     rec.interimResults = true;
-    rec.continuous = true;
+    // Android Chrome & Samsung Internet emit duplicate cumulative `isFinal` prefixes when
+    // `continuous = true`; single-utterance mode + overlap deduplication eliminates repetition.
+    rec.continuous = !isAndroid;
     rec.maxAlternatives = 1;
 
     rec.onresult = (event) => {
-      let finals = "";
-      let interim = "";
-      for (let i = 0; i < event.results.length; i++) {
-        const res = event.results[i];
-        const txt = (res?.[0]?.transcript || "").trim();
-        if (!txt) continue;
-        if (res.isFinal) {
-          finals = finals ? `${finals} ${txt}` : txt;
-        } else {
-          interim = interim ? `${interim} ${txt}` : txt;
-        }
-      }
-      voiceFinalRef.current = finals;
-      setInterimTranscript(interim);
+      const merged = mergeSpeechResults(event.results);
+      voiceFinalRef.current = merged.finals;
+      setInterimTranscript(merged.interim);
 
-      const combined = [voiceBaseTextRef.current, finals, interim]
-        .filter(Boolean)
-        .join(" ")
-        .trim()
-        .slice(0, 2000);
+      const combined = mergeSpeechText(voiceBaseTextRef.current, merged.combined).slice(0, 2000);
       if (combined) {
         setInput(combined);
       }
@@ -682,7 +695,7 @@ export function ChatWorkspace() {
   const cloudRowTwo = quickPrompts.slice(3, 6);
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-white">
+    <div className="flex h-screen supports-[height:100dvh]:h-[100dvh] w-full overflow-hidden bg-white">
       {/* Desktop Left Sidebar */}
       {leftOpen && (
         <div className="hidden md:block w-[212px] shrink-0 h-full mizan-surface-enter">
@@ -868,12 +881,23 @@ export function ChatWorkspace() {
         {/* Messages / Welcome Area */}
         <div className="relative z-10 flex-1 overflow-y-auto px-4 py-6">
           <div className="mx-auto max-w-3xl">
-            {messages.length === 0 ? (
+            {loadingConv ? (
+              <div role="status" className="py-16 text-center space-y-2">
+                <div className="inline-flex items-center gap-1.5" aria-hidden="true">
+                  <span className="mizan-thinking-dot" />
+                  <span className="mizan-thinking-dot" />
+                  <span className="mizan-thinking-dot" />
+                </div>
+                <p className="text-xs font-bold text-primary-green">
+                  {isRtl ? "جاري تحميل المحادثة..." : "Loading conversation..."}
+                </p>
+              </div>
+            ) : messages.length === 0 ? (
               <motion.div
                 initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
-                className="py-10 text-center space-y-6"
+                className="py-6 sm:py-10 text-center space-y-4 sm:space-y-6"
               >
                 <div className="mx-auto flex justify-center">
                   <MizanLogo
@@ -957,35 +981,24 @@ export function ChatWorkspace() {
                     </div>
                   </div>
 
-                  {/* Mobile Vertical Cloud Stream */}
-                  <div className="sm:hidden mizan-cloud-mask-y mizan-cloud-pause h-64 overflow-hidden px-1">
-                    <div className="mizan-cloud-track-up">
-                      {[0, 1].map((dup) => (
-                        <div
-                          key={dup}
-                          aria-hidden={dup === 1 ? "true" : undefined}
-                          className="flex flex-col gap-2.5 pb-2.5"
-                        >
-                          {quickPrompts.map((p, idx) => (
-                            <button
-                              key={`${dup}-m-${idx}`}
-                              type="button"
-                              tabIndex={dup === 1 ? -1 : 0}
-                              onClick={() => sendMessage(p)}
-                              className="w-full rounded-2xl border border-border-warm/90 bg-white/92 px-3.5 py-3 text-start text-xs font-semibold text-dark-green shadow-[0_4px_14px_-6px_rgba(15,61,38,0.12)] active:scale-[0.98] transition cursor-pointer"
-                            >
-                              <Sparkles
-                                className={`inline-block me-1.5 h-3.5 w-3.5 ${
-                                  idx % 2 === 0 ? "text-accent-orange" : "text-primary-green"
-                                }`}
-                                aria-hidden="true"
-                              />
-                              {p}
-                            </button>
-                          ))}
-                        </div>
-                      ))}
-                    </div>
+                  {/* Mobile Compact Quick-Prompt Chips (3 sleek compact pills) */}
+                  <div className="sm:hidden mx-auto max-w-xs flex flex-col items-center gap-1.5 pt-1">
+                    {quickPrompts.slice(0, 3).map((p, idx) => (
+                      <button
+                        key={`m-chip-${idx}`}
+                        type="button"
+                        onClick={() => sendMessage(p)}
+                        className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border-warm/90 bg-white/95 px-3 py-1.5 text-start text-[11px] font-semibold text-dark-green shadow-[0_2px_10px_-4px_rgba(15,61,38,0.12)] active:scale-[0.98] transition cursor-pointer"
+                      >
+                        <Sparkles
+                          className={`h-3 w-3 shrink-0 ${
+                            idx % 2 === 0 ? "text-accent-orange" : "text-primary-green"
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{p}</span>
+                      </button>
+                    ))}
                   </div>
                 </div>
               </motion.div>
@@ -1072,6 +1085,34 @@ export function ChatWorkspace() {
                 ))}
 
                 <AnimatePresence>
+                  {!sending &&
+                    messages.length > 0 &&
+                    messages[messages.length - 1].role === "user" && (
+                      <div
+                        key="unanswered-recovery"
+                        className="flex justify-start"
+                      >
+                        <div className="max-w-[85%] rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-dark-green space-y-2 shadow-xs">
+                          <p className="font-semibold leading-relaxed">
+                            {isRtl
+                              ? "لم يكتمل رد المساعد لهذه الرسالة بسبب انقطاع مؤقت سابق."
+                              : "The assistant reply did not complete for this message due to an earlier interruption."}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const lastMsg = messages[messages.length - 1];
+                              if (!lastMsg?.content) return;
+                              setMessages((prev) => prev.slice(0, -1));
+                              sendMessage(lastMsg.content);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-primary-green px-3.5 py-1.5 text-xs font-bold text-white hover:bg-dark-green transition cursor-pointer"
+                          >
+                            {isRtl ? "إعادة المحاولة الآن" : "Retry for AI Reply"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   {sending && (
                     <motion.div
                       key="mizan-thinking-indicator"
@@ -1104,7 +1145,7 @@ export function ChatWorkspace() {
         </div>
 
         {/* Message Composer */}
-        <div className="relative z-10 shrink-0 border-t border-border-warm/60 bg-white/90 backdrop-blur-[6px] px-3 pt-3 pb-5 sm:px-4 sm:pt-3.5 sm:pb-6">
+        <div className="relative z-10 shrink-0 border-t border-border-warm/60 bg-white/90 backdrop-blur-[6px] px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4 sm:pt-3.5 sm:pb-5">
           {isListening && (
             <div
               role="status"

@@ -20,6 +20,7 @@ import {
 import type { ActivitySummaryWidgetData } from "./ActivityFlameWidget";
 import type { ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
 import { getFlameMotivation, type ActivityCategory } from "@/lib/activity/activity-engine";
+import { evaluateDailyMacroCalorieBalance } from "@/lib/nutrition/calculator";
 
 export interface DashboardMeal {
   id: string;
@@ -45,6 +46,7 @@ export interface DashboardData {
     primarySport: string;
     goal: string;
     timezone: string;
+    weightKg?: number | null;
   } | null;
   activity?: ActivitySummaryWidgetData | null;
 }
@@ -198,6 +200,11 @@ export function NutritionPanel({
       : "bg-zinc-900";
 
   const showAuthState = data.authenticated || Boolean(isAuthenticated);
+  const balanceAdvice = evaluateDailyMacroCalorieBalance({
+    targets,
+    consumed,
+    weightKg: data.profileMeta?.weightKg ?? null,
+  });
 
   return (
     <aside
@@ -281,6 +288,47 @@ export function NutritionPanel({
         {macroBar(isRtl ? "البروتين" : "Protein", consumed.protein, targets.protein, "bg-primary-green")}
         {macroBar(isRtl ? "الكارب" : "Carbs", consumed.carbs, targets.carbs, "bg-accent-orange")}
         {macroBar(isRtl ? "الدهون" : "Fat", consumed.fat, targets.fat, "bg-dark-green")}
+
+        {/* Smart Macro-vs-Calorie Balance & Burn-to-Complete Advisor */}
+        {data.authenticated && balanceAdvice.status !== "in_progress" && (
+          <div
+            role="status"
+            className={`mt-2 rounded-xl border p-2.5 text-[11px] leading-snug space-y-1.5 ${
+              balanceAdvice.status === "calories_closed_need_burn"
+                ? "border-accent-orange/40 bg-orange-50/90 text-dark-green"
+                : "border-primary-green/30 bg-emerald-50/85 text-dark-green"
+            }`}
+          >
+            <p className="font-extrabold flex items-center gap-1">
+              {balanceAdvice.status === "calories_closed_need_burn" ? (
+                <Footprints className="h-3.5 w-3.5 shrink-0 text-accent-orange-hover" aria-hidden="true" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary-green" aria-hidden="true" />
+              )}
+              <span>{isRtl ? balanceAdvice.headlineAr : balanceAdvice.headlineEn}</span>
+            </p>
+            <p className="text-[10.5px] text-dark-green/85">
+              {isRtl ? balanceAdvice.messageAr : balanceAdvice.messageEn}
+            </p>
+            {balanceAdvice.burnOptions.length > 0 && (
+              <div className="grid grid-cols-3 gap-1 pt-0.5">
+                {balanceAdvice.burnOptions.map((opt) => (
+                  <div
+                    key={opt.type}
+                    className="rounded-lg border border-accent-orange/25 bg-white px-1.5 py-1 text-center"
+                  >
+                    <p className="text-[9.5px] font-bold text-dark-green/80 truncate">
+                      {isRtl ? opt.labelAr : opt.labelEn}
+                    </p>
+                    <p dir="ltr" className="text-[11px] font-extrabold text-accent-orange-hover tabular-nums">
+                      ~{opt.minutes} {isRtl ? "د" : "min"}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Compact Daily Flame Goals + 1-Tap Mini Activity Picker (Always Accessible, Zero Clutter!) */}

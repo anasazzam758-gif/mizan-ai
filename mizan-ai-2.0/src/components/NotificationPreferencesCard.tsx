@@ -59,6 +59,7 @@ export function NotificationPreferencesCard({
 }) {
   const [prefs, setPrefs] = useState<PrefsState>(DEFAULT_PREFS);
   const [pushConfigured, setPushConfigured] = useState(false);
+  const [pushLoaded, setPushLoaded] = useState(false);
   const [vapidPublicKey, setVapidPublicKey] = useState<string | null>(null);
   const [activeSubs, setActiveSubs] = useState(0);
   const [browserPermission, setBrowserPermission] = useState<string>("default");
@@ -68,6 +69,8 @@ export function NotificationPreferencesCard({
   const [saving, setSaving] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [testingPush, setTestingPush] = useState(false);
+  const [pushStatusMsg, setPushStatusMsg] = useState<string | null>(null);
+  const [pushErrorMsg, setPushErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -100,8 +103,11 @@ export function NotificationPreferencesCard({
           setVapidPublicKey(pushData.vapidPublicKey || null);
           setActiveSubs(Number(pushData.activeCount || 0));
         }
+        setPushLoaded(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        setPushLoaded(true);
+      });
   }, []);
 
   async function savePreferences(nextPrefs: PrefsState) {
@@ -137,53 +143,82 @@ export function NotificationPreferencesCard({
   }
 
   async function handleEnablePush() {
+    setPushErrorMsg(null);
+    setPushStatusMsg(null);
     setErrorMsg(null);
     setStatusMsg(null);
+
     if (!pushSupported) {
-      setErrorMsg(
+      setPushErrorMsg(
         isRtl
-          ? "هذا المتصفح لا يدعم إشعارات الدفع. ستستمر إشعارات التطبيق الداخلية بالعمل تلقائياً."
-          : "This browser does not support Web Push. In-app notifications will continue working automatically."
+          ? "هذا المتصفح لا يدعم إشعارات الدفع. ستستمر إشعارات الجرس داخل ميزانك بالعمل تلقائياً."
+          : "This browser does not support Web Push. In-app bell notifications will continue working automatically."
       );
       return;
     }
     if (browserPermission === "denied") {
-      setErrorMsg(
+      setPushErrorMsg(
         isRtl
-          ? "تم رفض إذن الإشعارات من المتصفح مسبقاً. يمكنك تفعيلها من إعدادات المتصفح إذا رغبت لاحقاً."
-          : "Notification permission was previously denied in your browser settings. You can enable it there anytime."
-      );
-      return;
-    }
-    if (!pushConfigured || !vapidPublicKey) {
-      setErrorMsg(
-        isRtl
-          ? "مفاتيح Web Push (VAPID) غير مفعّلة على الخادم حالياً؛ إشعارات مركز ميزانك الداخلية تعمل بشكل كامل."
-          : "Server VAPID Web Push keys are not configured yet; in-app notifications remain fully active."
+          ? "تم رفض إذن الإشعارات في إعدادات المتصفح مسبقاً. يمكنك تفعيلها من إعدادات الموقع في المتصفح."
+          : "Notification permission was denied in browser settings. You can enable it in your browser site settings."
       );
       return;
     }
 
     setPushBusy(true);
     try {
+      // Ensure we have latest server VAPID status if user clicked quickly before mount fetch completed
+      let effectiveConfigured = pushConfigured;
+      let effectiveKey = vapidPublicKey;
+      if (!pushLoaded || !effectiveKey) {
+        const checkRes = await fetch("/api/notifications/push").catch(() => null);
+        if (checkRes?.ok) {
+          const checkData = await checkRes.json().catch(() => null);
+          if (checkData) {
+            effectiveConfigured = Boolean(checkData.pushConfigured);
+            effectiveKey = checkData.vapidPublicKey || null;
+            setPushConfigured(effectiveConfigured);
+            setVapidPublicKey(effectiveKey);
+            setPushLoaded(true);
+          }
+        }
+      }
+
+      if (!effectiveConfigured || !effectiveKey) {
+        setPushErrorMsg(
+          isRtl
+            ? "إشعارات الهاتف الخارجية غير مفعّلة على الخادم بعد (مفاتيح VAPID غير مضافة في Vercel). إشعارات الجرس داخل التطبيق تعمل بشكل كامل الآن."
+            : "External device Web Push keys (VAPID) are not configured on the server yet. In-app bell notifications are fully active."
+        );
+        return;
+      }
+
       const permission = await Notification.requestPermission();
       setBrowserPermission(permission);
       if (permission !== "granted") {
-        setErrorMsg(
+        setPushErrorMsg(
           isRtl
-            ? "لم يتم منح الإذن. لن نطلب الإذن مرة أخرى—وستبقى الإشعارات داخل التطبيق متاحة."
-            : "Permission was not granted. We will not ask again—in-app notifications remain available."
+            ? "لم يتم منح إذن الإشعارات. لن نطلب الإذن مرة أخرى—وستبقى الإشعارات داخل التطبيق متاحة."
+            : "Permission was not granted. We won't ask again—in-app notifications remain available."
         );
         return;
       }
 
       const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
-      await navigator.serviceWorker.ready;
-      const appServerKey = urlBase64ToUint8Array(vapidPublicKey);
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: appServerKey.buffer as ArrayBuffer,
-      });
+      // Guard serviceWorker.ready with a 6s timeout so mobile browsers never hang indefinitely
+      const activeReg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<ServiceWorkerRegistration>((resolve) => setTimeout(() => resolve(reg), 6000)),
+      ]);
+
+      const existingSub = await activeReg.pushManager.getSubscription();
+      const appServerKey = urlBase64ToUint8Array(effectiveKey);
+      const sub =
+        existingSub ??
+        (await activeReg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey.buffer as ArrayBuffer,
+        }));
       const jsonSub = sub.toJSON();
       if (!jsonSub.endpoint || !jsonSub.keys?.p256dh || !jsonSub.keys?.auth) {
         throw new Error("Incomplete push subscription keys.");
@@ -204,16 +239,16 @@ export function NotificationPreferencesCard({
 
       setActiveSubs((c) => Math.max(1, c + 1));
       setPrefs((p) => ({ ...p, pushEnabled: true }));
-      setStatusMsg(
+      setPushStatusMsg(
         isRtl
-          ? "تم تفعيل إشعارات الجهاز بنجاح! ستصلك تنبيهات ذكية ولطيفة فقط."
-          : "Device push notifications enabled! You'll receive only helpful, timely updates."
+          ? "تم تفعيل إشعارات الجهاز بنجاح! يمكنك تجربة زر «أرسل إشعاراً تجريبياً» الآن."
+          : "Device push notifications enabled! Try «Send Test Push» below right now."
       );
     } catch {
-      setErrorMsg(
+      setPushErrorMsg(
         isRtl
-          ? "تعذر تفعيل إشعارات الجهاز حالياً. إشعارات التطبيق الداخلية تعمل بشكل كامل."
-          : "Could not enable device push right now. In-app notifications continue working."
+          ? "تعذر تفعيل إشعارات الجهاز على هذا المتصفح حالياً. تأكد من فتح الموقع بـ HTTPS وأن المتصفح يسمح بالإشعارات."
+          : "Could not enable device push on this browser right now. Ensure HTTPS is active and notifications are allowed."
       );
     } finally {
       setPushBusy(false);
@@ -222,19 +257,19 @@ export function NotificationPreferencesCard({
 
   async function handleSendTestPush() {
     setTestingPush(true);
-    setErrorMsg(null);
-    setStatusMsg(null);
+    setPushErrorMsg(null);
+    setPushStatusMsg(null);
     try {
       const res = await fetch("/api/notifications/push", { method: "PUT" });
       const d = await res.json().catch(() => ({}));
       if (res.ok && d.ok) {
-        setStatusMsg(
+        setPushStatusMsg(
           isRtl
-            ? "تم إرسال إشعار تجريبي إلى جهازك الآن! سيظهر لك حتى لو صغّرت المتصفح."
-            : "Test push sent to your device! It will appear even if you minimize or leave the site."
+            ? "تم إرسال إشعار تجريبي إلى جهازك الآن! سيظهر لك حتى لو خرجت من الموقع."
+            : "Test push sent to your device! It will appear even if you leave the site."
         );
       } else {
-        setErrorMsg(
+        setPushErrorMsg(
           d.error ||
             (isRtl
               ? "تعذر إرسال الإشعار التجريبي حالياً."
@@ -242,7 +277,7 @@ export function NotificationPreferencesCard({
         );
       }
     } catch {
-      setErrorMsg(isRtl ? "خطأ في الاتصال أثناء إرسال الإشعار." : "Connection error while sending test push.");
+      setPushErrorMsg(isRtl ? "خطأ في الاتصال أثناء إرسال الإشعار." : "Connection error while sending test push.");
     } finally {
       setTestingPush(false);
     }
@@ -250,8 +285,8 @@ export function NotificationPreferencesCard({
 
   async function handleDisablePush() {
     setPushBusy(true);
-    setErrorMsg(null);
-    setStatusMsg(null);
+    setPushErrorMsg(null);
+    setPushStatusMsg(null);
     try {
       if ("serviceWorker" in navigator) {
         const reg = await navigator.serviceWorker.getRegistration("/");
@@ -271,6 +306,7 @@ export function NotificationPreferencesCard({
       }
       await savePreferences({ ...prefs, pushEnabled: false });
       setActiveSubs(0);
+      setPushStatusMsg(isRtl ? "تم إيقاف إشعارات الجهاز." : "Device push notifications disabled.");
     } finally {
       setPushBusy(false);
     }
@@ -358,7 +394,11 @@ export function NotificationPreferencesCard({
               className="inline-flex items-center gap-1.5 rounded-xl bg-primary-green px-3.5 py-2 text-xs font-bold text-white hover:bg-dark-green transition cursor-pointer disabled:opacity-50"
             >
               <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-              {browserPermission === "denied"
+              {pushBusy
+                ? isRtl
+                  ? "جاري التفعيل..."
+                  : "Enabling..."
+                : browserPermission === "denied"
                 ? isRtl
                   ? "الإذن مرفوض بالمتصفح"
                   : "Permission Denied"
@@ -368,6 +408,20 @@ export function NotificationPreferencesCard({
             </button>
           )}
         </div>
+
+        {/* Immediate inline feedback right inside the Push box (visible right under the button on mobile!) */}
+        {pushStatusMsg && (
+          <p role="status" className="flex items-start gap-1.5 rounded-xl border border-primary-green/30 bg-emerald-50 px-3 py-2 text-xs font-bold text-primary-green">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{pushStatusMsg}</span>
+          </p>
+        )}
+        {pushErrorMsg && (
+          <p role="alert" className="flex items-start gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+            <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{pushErrorMsg}</span>
+          </p>
+        )}
 
         {isIosBrowser && !isStandalonePwa && (
           <p className="flex items-start gap-1.5 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-900">

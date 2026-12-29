@@ -6,14 +6,14 @@ import { useRouter } from "next/navigation";
 import { useLocale } from "@/lib/i18n/LocaleContext";
 import { MizanLogo } from "@/components/MizanLogo";
 import { NotificationPreferencesCard } from "@/components/NotificationPreferencesCard";
-import { calculateDailyTargets } from "@/lib/nutrition/calculator";
+import { calculateGoalComparison } from "@/lib/nutrition/calculator";
 import {
   SPORTS_CATALOG,
   SPORT_IDS,
   type SportId,
   type PersonalizedFoodRecommendations,
 } from "@/lib/nutrition/sports-engine";
-import { Flame, ShieldAlert, Sparkles, Trophy, CheckCircle2, Info } from "lucide-react";
+import { Flame, ShieldAlert, Sparkles, Trophy, CheckCircle2, Info, Footprints } from "lucide-react";
 import { localizeApiError } from "@/lib/i18n/error-messages";
 
 type FoodCategoryKey = keyof PersonalizedFoodRecommendations["categories"];
@@ -138,12 +138,12 @@ export default function ProfilePage() {
     };
   }, [primarySport, goal, trainingIntensity, loading]);
 
-  const liveTargets = useMemo(() => {
+  const goalComparison = useMemo(() => {
     const numAge = Number(age);
     const numHeight = Number(heightCm);
     const numWeight = Number(weightKg);
     const numFreq = Number(exerciseFrequency);
-    return calculateDailyTargets({
+    return calculateGoalComparison({
       age: Number.isFinite(numAge) && numAge >= 12 && numAge <= 100 ? numAge : 24,
       sex,
       heightCm: Number.isFinite(numHeight) && numHeight >= 100 && numHeight <= 250 ? numHeight : 175,
@@ -153,9 +153,10 @@ export default function ProfilePage() {
       primarySport,
       trainingIntensity,
       exerciseFrequency: Number.isFinite(numFreq) && numFreq >= 0 && numFreq <= 14 ? numFreq : 3,
-      customCalorieTarget: null,
     });
   }, [age, sex, heightCm, weightKg, activityLevel, goal, primarySport, trainingIntensity, exerciseFrequency]);
+
+  const liveTargets = goalComparison.adjusted;
 
   function toggleSecondarySport(id: SportId) {
     if (id === primarySport) return;
@@ -374,6 +375,90 @@ export default function ProfilePage() {
               <p dir="ltr" className="text-[11px] font-semibold text-dark-green/80 tabular-nums">
                 {liveTargets.dailyFatTarget * 9} kcal
               </p>
+            </div>
+          </div>
+
+          {/* Baseline (No Goal / Maintenance) vs Goal-Adjusted Comparison */}
+          <div className="mt-4 rounded-2xl border border-border-warm bg-off-white/80 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-extrabold text-dark-green">
+                {isRtl
+                  ? `الفرق بين احتياجك الطبيعي وهدفك (${goalComparison.goalLabelAr})`
+                  : `Baseline Maintenance vs. Your Goal (${goalComparison.goalLabelEn})`}
+              </p>
+              {goalComparison.calorieDelta !== 0 && (
+                <span
+                  dir="ltr"
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tabular-nums ${
+                    goalComparison.calorieDelta < 0
+                      ? "bg-orange-100 text-accent-orange-hover"
+                      : "bg-emerald-100 text-primary-green"
+                  }`}
+                >
+                  {goalComparison.calorieDelta > 0 ? `+${goalComparison.calorieDelta}` : goalComparison.calorieDelta} kcal
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-dark-green/85 leading-relaxed">
+              {isRtl ? goalComparison.explanationAr : goalComparison.explanationEn}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+              <div className="rounded-xl border border-border-warm bg-white px-3 py-2">
+                <p className="font-bold text-dark-green/75 mb-1">
+                  {isRtl ? "احتياجك الطبيعي (بدون هدف — ثبات)" : "Natural Baseline (Maintenance)"}
+                </p>
+                <p dir="ltr" className="font-extrabold text-dark-green tabular-nums">
+                  {goalComparison.baseline.dailyCalorieTarget} kcal · P {goalComparison.baseline.dailyProteinTarget}g · C {goalComparison.baseline.dailyCarbsTarget}g · F {goalComparison.baseline.dailyFatTarget}g
+                </p>
+              </div>
+              <div className="rounded-xl border border-primary-green/35 bg-emerald-50/50 px-3 py-2">
+                <p className="font-bold text-primary-green mb-1">
+                  {isRtl ? `المخصّص لهدفك (${goalComparison.goalLabelAr})` : `Target for ${goalComparison.goalLabelEn}`}
+                </p>
+                <p dir="ltr" className="font-extrabold text-dark-green tabular-nums">
+                  {goalComparison.adjusted.dailyCalorieTarget} kcal · P {goalComparison.adjusted.dailyProteinTarget}g · C {goalComparison.adjusted.dailyCarbsTarget}g · F {goalComparison.adjusted.dailyFatTarget}g
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Dedicated "Your Movement" Box tailored to Goal + Activity Level */}
+          <div className="mt-3 rounded-2xl border border-primary-green/25 bg-emerald-50/40 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Footprints className="h-4 w-4 text-primary-green" aria-hidden="true" />
+                <h3 className="text-xs font-extrabold text-dark-green">
+                  {isRtl ? "حركتك اليومية المقترحة" : "Your Daily Movement Plan"}
+                </h3>
+              </div>
+              <span className="rounded-full bg-white border border-border-warm px-2.5 py-0.5 text-[10.5px] font-bold text-dark-green/80">
+                {isRtl
+                  ? goalComparison.movementPlan.activityLevelLabelAr
+                  : goalComparison.movementPlan.activityLevelLabelEn}
+              </span>
+            </div>
+            <p className="text-xs text-dark-green/85 leading-relaxed">
+              {isRtl ? goalComparison.movementPlan.detailAr : goalComparison.movementPlan.detailEn}
+            </p>
+            <div className="grid grid-cols-3 gap-2 text-center pt-0.5">
+              <div className="rounded-xl border border-border-warm bg-white px-2 py-1.5">
+                <p className="text-[10px] font-semibold text-dark-green/75">{isRtl ? "خطوات يومية" : "Daily Steps"}</p>
+                <p dir="ltr" className="text-xs font-extrabold text-dark-green tabular-nums">
+                  {goalComparison.movementPlan.dailyStepsTarget}
+                </p>
+              </div>
+              <div className="rounded-xl border border-border-warm bg-white px-2 py-1.5">
+                <p className="text-[10px] font-semibold text-dark-green/75">{isRtl ? "كارديو / أسبوع" : "Cardio / wk"}</p>
+                <p dir="ltr" className="text-xs font-extrabold text-primary-green tabular-nums">
+                  {goalComparison.movementPlan.weeklyCardioMinutes} {isRtl ? "د" : "min"}
+                </p>
+              </div>
+              <div className="rounded-xl border border-border-warm bg-white px-2 py-1.5">
+                <p className="text-[10px] font-semibold text-dark-green/75">{isRtl ? "مقاومة / أسبوع" : "Strength / wk"}</p>
+                <p dir="ltr" className="text-xs font-extrabold text-accent-orange-hover tabular-nums">
+                  {goalComparison.movementPlan.weeklyStrengthSessions}x
+                </p>
+              </div>
             </div>
           </div>
         </section>

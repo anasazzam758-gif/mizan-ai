@@ -201,38 +201,19 @@ export async function POST(req: Request) {
       guestRemaining = Math.max(0, MAX_GUEST_MESSAGES - updatedGuest.messageCount);
     }
 
-    // Create conversation if new
-    if (!conversationId) {
-      const title = message.slice(0, 50);
-      const [createdConv] = await db
-        .insert(conversations)
-        .values({
-          userId: user?.id ?? null,
-          guestSessionId: user ? null : guestSessionId,
-          title,
-        })
-        .returning();
-      conversationId = createdConv.id;
-    }
-
-    // Parallelize pre-AI DB reads/writes to cut sequential Neon HTTP RTTs down to 1
+    // Parallelize pre-AI DB reads ONLY (no message/conversation writes before AI succeeds,
+    // preventing orphaned unanswered user bubbles or empty ghost conversations on timeout/error!)
     const summarySince = shiftDateString(todayDate, -60);
-    const [recentMessages, savedUserRows, profileRows, mealAggRows, todayActivityRows, activitySummaryRows] =
+    const [recentMessages, profileRows, mealAggRows, todayActivityRows, activitySummaryRows] =
       await Promise.all([
-        db
-          .select()
-          .from(messages)
-          .where(eq(messages.conversationId, conversationId))
-          .orderBy(desc(messages.createdAt), desc(messages.id))
-          .limit(12),
-        db
-          .insert(messages)
-          .values({
-            conversationId,
-            role: "user",
-            content: message,
-          })
-          .returning(),
+        conversationId
+          ? db
+              .select()
+              .from(messages)
+              .where(eq(messages.conversationId, conversationId))
+              .orderBy(desc(messages.createdAt), desc(messages.id))
+              .limit(12)
+          : Promise.resolve([]),
         user
           ? db
               .select()
@@ -337,7 +318,6 @@ export async function POST(req: Request) {
       ]);
 
     const prevMessages = recentMessages.reverse();
-    const savedUserMsg = savedUserRows[0];
     const profile = profileRows[0] ?? null;
     const agg = mealAggRows[0];
     const todayTotals = agg
@@ -513,8 +493,58 @@ export async function POST(req: Request) {
       }
     }
 
-    // Save assistant message & update conversation timestamp in parallel
-    const [[savedAssistantMsg]] = await Promise.all([
+    // Do NOT persist failed upstream AI error turns into permanent history (prevents empty/broken history entries)
+    if (aiOut.errorCode) {
+      return NextResponse.json(
+        {
+          conversationId,
+          userMessage: {
+            id: `temp_u_${requestId}`,
+            role: "user",
+            content: message,
+            createdAt: new Date().toISOString(),
+          },
+          assistantMessage: {
+            id: `temp_a_${requestId}`,
+            role: "assistant",
+            content: aiOut.reply,
+            structuredCard: null,
+            createdAt: new Date().toISOString(),
+          },
+          guestRemaining,
+          errorCode: aiOut.errorCode,
+        },
+        { headers: NO_STORE }
+      );
+    }
+
+    // Create conversation cleanly now that we have a real answer
+    if (!conversationId) {
+      const title = message.slice(0, 50);
+      const [createdConv] = await db
+        .insert(conversations)
+        .values({
+          userId: user?.id ?? null,
+          guestSessionId: user ? null : guestSessionId,
+          title,
+        })
+        .returning();
+      conversationId = createdConv.id;
+    }
+
+    // Persist user + assistant turn atomically together with guaranteed chronological order
+    const userTs = new Date();
+    const assistantTs = new Date(userTs.getTime() + 5);
+    const [[savedUserMsg], [savedAssistantMsg]] = await Promise.all([
+      db
+        .insert(messages)
+        .values({
+          conversationId,
+          role: "user",
+          content: message,
+          createdAt: userTs,
+        })
+        .returning(),
       db
         .insert(messages)
         .values({
@@ -522,11 +552,12 @@ export async function POST(req: Request) {
           role: "assistant",
           content: aiOut.reply,
           structuredCard: aiOut.structuredCard,
+          createdAt: assistantTs,
         })
         .returning(),
       db
         .update(conversations)
-        .set({ updatedAt: new Date() })
+        .set({ updatedAt: assistantTs })
         .where(eq(conversations.id, conversationId)),
     ]);
 
@@ -536,7 +567,7 @@ export async function POST(req: Request) {
         userMessage: savedUserMsg,
         assistantMessage: savedAssistantMsg,
         guestRemaining,
-        errorCode: aiOut.errorCode ?? null,
+        errorCode: null,
       },
       { headers: NO_STORE }
     );

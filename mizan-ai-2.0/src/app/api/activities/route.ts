@@ -310,7 +310,8 @@ export async function POST(req: Request) {
       .select({ timezone: userProfiles.timezone })
       .from(userProfiles)
       .where(eq(userProfiles.userId, user.id))
-      .limit(1);
+      .limit(1)
+      .catch(() => []);
 
     const localToday = getLocalDateString(profile?.timezone);
     const activityDate = parsed.data.activityDate || localToday;

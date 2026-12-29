@@ -18,7 +18,12 @@ import {
   type FoodRecord,
   type FoodSearchResolution,
 } from "@/lib/nutrition/food-engine";
-import { scaleNutrients, estimateActivityBurn } from "@/lib/nutrition/calculator";
+import {
+  scaleNutrients,
+  estimateActivityBurn,
+  calculateGoalComparison,
+  evaluateDailyMacroCalorieBalance,
+} from "@/lib/nutrition/calculator";
 import {
   calculateRecipeNutrition,
   classifyFoodQuery,
@@ -157,50 +162,87 @@ export interface OrchestratorOutput {
   matchedFoodsCount?: number;
 }
 
+const safeNullableRangeNum = (min: number, max: number) =>
+  z.preprocess(
+    (v) => {
+      if (v === null || v === undefined || v === "" || v === "null") return null;
+      if (typeof v === "string") {
+        const parsed = Number(v.replace(/[^\d.]/g, ""));
+        return Number.isFinite(parsed) ? parsed : null;
+      }
+      return v;
+    },
+    z.number().finite().min(min).max(max).nullable().optional().catch(null)
+  );
+
+const safeGramsNum = (fallback = 100) =>
+  z.preprocess(
+    (v) => {
+      if (v === null || v === undefined || v === "" || v === "null") return fallback;
+      if (typeof v === "string") {
+        const parsed = Number(v.replace(/[^\d.]/g, ""));
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+      }
+      return v;
+    },
+    z.number().finite().positive().max(10000).default(fallback).catch(fallback)
+  );
+
+const safeMealType = z.preprocess(
+  (v) => (v === null || v === undefined || v === "" ? "snack" : v),
+  z.enum(["breakfast", "lunch", "dinner", "snack"]).default("snack")
+);
+
 const mealConfirmationDataSchema = z.object({
-  name: z.string().min(1).max(200),
-  mealType: z.enum(["breakfast", "lunch", "dinner", "snack"]).default("snack"),
-  quantityGrams: z.coerce.number().finite().positive().max(10000).default(100),
+  name: z.string().trim().min(1).max(200),
+  mealType: safeMealType,
+  quantityGrams: safeGramsNum(100),
   calories: z.coerce.number().finite().min(0).max(20000).default(0),
   protein: z.coerce.number().finite().min(0).max(2000).default(0),
   carbs: z.coerce.number().finite().min(0).max(2000).default(0),
   fat: z.coerce.number().finite().min(0).max(2000).default(0),
-  source: z.enum(["verified_db", "calculated", "estimate"]).default("estimate"),
-  matchedFoodId: z.string().nullable().optional(),
-  ingredients: z.array(ingredientInputSchema).max(30).optional(),
-  servings: z.coerce.number().finite().min(0.25).max(50).nullable().optional(),
-  totalRecipeWeightGrams: z.coerce.number().finite().min(10).max(20000).nullable().optional(),
-  consumedWeightGrams: z.coerce.number().finite().min(5).max(5000).nullable().optional(),
-  isApproximateRecipe: z.boolean().optional(),
+  source: z.preprocess(
+    (v) => (v === null || v === undefined || v === "" ? "estimate" : v),
+    z.enum(["verified_db", "calculated", "estimate"]).default("estimate")
+  ),
+  matchedFoodId: z.string().nullable().optional().catch(null),
+  ingredients: z.array(ingredientInputSchema).max(30).optional().catch(undefined),
+  servings: safeNullableRangeNum(0.25, 50),
+  totalRecipeWeightGrams: safeNullableRangeNum(10, 20000),
+  consumedWeightGrams: safeNullableRangeNum(5, 5000),
+  isApproximateRecipe: z.boolean().optional().catch(false),
 });
 
 const foodInfoDataSchema = z.object({
-  name: z.string().min(1).max(200),
-  quantityGrams: z.coerce.number().finite().positive().max(10000).default(100),
+  name: z.string().trim().min(1).max(200),
+  quantityGrams: safeGramsNum(100),
   calories: z.coerce.number().finite().min(0).max(20000).default(0),
   protein: z.coerce.number().finite().min(0).max(2000).default(0),
   carbs: z.coerce.number().finite().min(0).max(2000).default(0),
   fat: z.coerce.number().finite().min(0).max(2000).default(0),
-  source: z.enum(["verified_db", "calculated", "estimate"]).default("estimate"),
-  matchedFoodId: z.string().nullable().optional(),
-  ingredients: z.array(ingredientInputSchema).max(30).optional(),
-  servings: z.coerce.number().finite().min(0.25).max(50).nullable().optional(),
-  totalRecipeWeightGrams: z.coerce.number().finite().min(10).max(20000).nullable().optional(),
-  consumedWeightGrams: z.coerce.number().finite().min(5).max(5000).nullable().optional(),
-  isApproximateRecipe: z.boolean().optional(),
+  source: z.preprocess(
+    (v) => (v === null || v === undefined || v === "" ? "estimate" : v),
+    z.enum(["verified_db", "calculated", "estimate"]).default("estimate")
+  ),
+  matchedFoodId: z.string().nullable().optional().catch(null),
+  ingredients: z.array(ingredientInputSchema).max(30).optional().catch(undefined),
+  servings: safeNullableRangeNum(0.25, 50),
+  totalRecipeWeightGrams: safeNullableRangeNum(10, 20000),
+  consumedWeightGrams: safeNullableRangeNum(5, 5000),
+  isApproximateRecipe: z.boolean().optional().catch(false),
 });
 
 const foodInvestigationDataSchema = z.object({
   dishName: z.string().trim().min(1).max(160),
-  knownIngredients: z.array(ingredientInputSchema).max(30).default([]),
-  preparationMethod: z.string().trim().max(80).nullable().optional(),
-  portionDescription: z.string().trim().max(120).nullable().optional(),
-  consumedWeightGrams: z.coerce.number().finite().min(5).max(5000).nullable().optional(),
-  totalRecipeWeightGrams: z.coerce.number().finite().min(10).max(20000).nullable().optional(),
-  servings: z.coerce.number().finite().min(0.25).max(50).nullable().optional(),
-  askedQuestions: z.array(z.string().trim().max(120)).max(12).default([]),
-  unknownFactors: z.array(z.string().trim().max(100)).max(10).optional().default([]),
-  status: z.enum(["investigating", "resolved", "cancelled", "expired"]).default("investigating"),
+  knownIngredients: z.array(ingredientInputSchema).max(30).default([]).catch([]),
+  preparationMethod: z.string().trim().max(80).nullable().optional().catch(null),
+  portionDescription: z.string().trim().max(120).nullable().optional().catch(null),
+  consumedWeightGrams: safeNullableRangeNum(5, 5000),
+  totalRecipeWeightGrams: safeNullableRangeNum(10, 20000),
+  servings: safeNullableRangeNum(0.25, 50),
+  askedQuestions: z.array(z.string().trim().max(120)).max(12).default([]).catch([]),
+  unknownFactors: z.array(z.string().trim().max(100)).max(10).optional().default([]).catch([]),
+  status: z.enum(["investigating", "resolved", "cancelled", "expired"]).default("investigating").catch("investigating"),
 });
 
 const activityEstimateDataSchema = z.object({
@@ -864,9 +906,34 @@ export async function runNutritionOrchestrator(
   );
 
   // 4. Build strict server-controlled system prompt with sanitized data delimiters
-  const remainingCalories = ctx.profile
-    ? ctx.profile.dailyCalorieTarget - ctx.todayTotals.calories
-    : 2000 - ctx.todayTotals.calories;
+  const targetTotals = {
+    calories: ctx.profile?.dailyCalorieTarget ?? 2000,
+    protein: ctx.profile?.dailyProteinTarget ?? 130,
+    carbs: ctx.profile?.dailyCarbsTarget ?? 220,
+    fat: ctx.profile?.dailyFatTarget ?? 65,
+  };
+  const remainingCalories = targetTotals.calories - ctx.todayTotals.calories;
+  const macroBalance = evaluateDailyMacroCalorieBalance({
+    targets: targetTotals,
+    consumed: ctx.todayTotals,
+    weightKg: ctx.profile?.weightKg ?? null,
+  });
+  const goalComparison =
+    ctx.profile &&
+    ctx.profile.age &&
+    ctx.profile.heightCm &&
+    ctx.profile.weightKg
+      ? calculateGoalComparison({
+          age: ctx.profile.age,
+          sex: ctx.profile.sex || "male",
+          heightCm: ctx.profile.heightCm,
+          weightKg: ctx.profile.weightKg,
+          activityLevel: ctx.profile.activityLevel || "moderate",
+          goal: ctx.profile.goal || "maintain",
+          primarySport: ctx.profile.primarySport || "general_fitness",
+          trainingIntensity: ctx.profile.trainingIntensity || "moderate",
+        })
+      : null;
 
   const safeProfile = sanitizeProfileForPrompt(ctx.profile);
   const safeActivity = sanitizeActivityForPrompt(ctx.activityContext);
@@ -905,6 +972,13 @@ STRICT SECURITY & DOMAIN RULES:
 - NEVER claim a meal has already been saved to the database. Instead, return a "meal_confirmation" card so the user can click Confirm.
 - NEVER claim an activity was completed or invent streak counts unless explicitly present in <verified_user_activity>.
 - Tailor nutrition and timing suggestions (pre-workout, post-workout, recovery) to the user's primarySport, secondarySports, trainingIntensity, and personalized targets when present. Never recommend unsafe rapid weight-cutting or extreme dehydration for combat sports.
+- FULL-CAPABILITY PERSONAL NUTRITION & FITNESS COACH (ChatGPT-level Intelligence within Nutrition & Activity Domain):
+  * You can calculate daily calories, BMR/TDEE, Protein/Carbs/Fat targets, AND a tailored daily movement plan for ANY body metrics/goal/activity level the user asks about in chat (even for a friend or hypothetical body specs like "طول 180، وزن 85، عمر 22، بدّه يخسر وزن") using Mifflin-St Jeor + safe deficits/surpluses.
+  * Whenever explaining targets for a goal (weight_loss, muscle_gain, maintain, performance), ALWAYS contrast the natural maintenance baseline (احتياجك الطبيعي بدون هدف) against the goal-adjusted calories, macros, and recommended daily movement (حركتك اليومية)! If <verified_user_profile> includes goalComparison, use its exact numbers.
+  * When the user asks "شو أبلش آكل اليوم؟ / What should I eat today / Suggest a meal plan", proactively build practical, culturally familiar meal suggestions (breakfast/lunch/dinner/snack) tailored to their ACTUAL remaining calories/protein/carbs/fat, goal, and sport!
+  * SMART MACRO-VS-CALORIE BALANCE COACHING (use <today_totals>.macroBalance):
+    - If calories remain (>50 kcal) while 1–2 macros are already closed and another macro is still missing -> advise eating foods rich ONLY in the missing macro(s) within their remaining calories.
+    - If daily calories are CLOSED/REACHED (remainingCalories <= 50) while 1+ macro (Protein, Carbs, or Fat) is STILL NOT closed -> clearly recommend burning the estimated kcal via brisk walking, running, or an intense workout (using the exact minutes in macroBalance.burnOptions) so they can safely eat and finish the missing macro without exceeding their calorie goal!
 - Always distinguish verified official database foods (nutritionCompleteness: "verified") from ingredient-based calculations and general estimates. NEVER claim an estimate came from the database. If a food has hasNutritionData: false, NEVER fabricate 0 calories — clearly state nutrition data is unavailable and ask the user to check the package label.
 - GLOBAL ADAPTIVE FOOD INTERVIEW & COMPLETE MEAL DISCOVERY (CRITICAL):
   * Current Stage-A recognition classification: ${recognitionCategory}.
@@ -924,7 +998,7 @@ STRICT SECURITY & DOMAIN RULES:
 - During onboarding, ask ONLY ONE short question at a time.
 
 <verified_user_profile>
-${safeProfile ? JSON.stringify(safeProfile) : "Guest user (no saved profile yet)"}
+${safeProfile ? JSON.stringify({ ...safeProfile, goalComparison: goalComparison ? { baseline: goalComparison.baseline, adjusted: goalComparison.adjusted, calorieDelta: goalComparison.calorieDelta, movementPlan: { dailyStepsTarget: goalComparison.movementPlan.dailyStepsTarget, weeklyCardioMinutes: goalComparison.movementPlan.weeklyCardioMinutes, weeklyStrengthSessions: goalComparison.movementPlan.weeklyStrengthSessions } } : null }) : "Guest user (no saved profile yet)"}
 </verified_user_profile>
 
 <verified_user_activity>
@@ -932,7 +1006,7 @@ ${safeActivity ? JSON.stringify(safeActivity) : "No recorded activities for toda
 </verified_user_activity>
 
 <today_totals>
-${JSON.stringify({ ...ctx.todayTotals, remainingCalories })}
+${JSON.stringify({ ...ctx.todayTotals, targets: targetTotals, remainingCalories, macroBalance: { status: macroBalance.status, closedMacros: macroBalance.closedMacros, missingMacros: macroBalance.missingMacros.map((m) => ({ key: m.key, remainingGrams: m.remainingGrams, kcalNeeded: m.kcalNeeded })), burnTargetKcal: macroBalance.burnTargetKcal, burnOptions: macroBalance.burnOptions.map((b) => ({ type: b.type, minutes: b.minutes, estimatedKcal: b.estimatedKcal })) } })}
 </today_totals>
 
 <verified_db_foods>
