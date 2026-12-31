@@ -158,9 +158,55 @@ export function ChatWorkspace() {
   const [rightOpen, setRightOpen] = useState(true);
   const [mobileLeft, setMobileLeft] = useState(false);
   const [mobileRight, setMobileRight] = useState(false);
+  const [welcomeResetKey, setWelcomeResetKey] = useState(0);
+  const [newChatNotice, setNewChatNotice] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const newChatNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Synchronous double-click / rapid-click DB locks (prevent duplicate DB queries even within <50ms)
+  const sendingRef = useRef(false);
+  const activityLockRef = useRef(false);
+  const deletingConvIdsRef = useRef<Set<string>>(new Set());
+  const deletingMealIdsRef = useRef<Set<string>>(new Set());
+  const editingMealIdsRef = useRef<Set<string>>(new Set());
+  const loggingOutRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (newChatNoticeTimerRef.current) clearTimeout(newChatNoticeTimerRef.current);
+    };
+  }, []);
+
+  /**
+   * 100% client-side reset — NEVER touches the database (safe to click rapidly).
+   * Re-animates the welcome canvas, clears drafts/attachments/errors, focuses input,
+   * and shows a subtle confirmation pill so the user immediately feels responsive feedback.
+   */
+  function startNewChat() {
+    if (isListening) stopVoiceRecognition();
+    convLoadSeqRef.current++;
+    setLoadingConv(false);
+    setActiveConvId(null);
+    setMessages([]);
+    setInput("");
+    setAttachedImage(null);
+    setActionError(null);
+    setWelcomeResetKey((k) => k + 1);
+    setNewChatNotice(
+      isRtl
+        ? "جاهز لمحادثة جديدة — اكتب سؤالك أو وجبتك الآن ✨"
+        : "Fresh chat ready — type your meal or question ✨"
+    );
+    if (newChatNoticeTimerRef.current) clearTimeout(newChatNoticeTimerRef.current);
+    newChatNoticeTimerRef.current = setTimeout(() => {
+      setNewChatNotice(null);
+    }, 1800);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  }
 
   async function refreshDashboard() {
     try {
@@ -172,7 +218,8 @@ export function ChatWorkspace() {
   }
 
   async function handleToggleActivity(goal: ActivityGoalConfig, currentlyCompleted: boolean) {
-    if (!user || busyActivityCategory) return;
+    if (!user || busyActivityCategory || activityLockRef.current) return;
+    activityLockRef.current = true;
     setBusyActivityCategory(goal.category);
     setActionError(null);
 
@@ -261,6 +308,7 @@ export function ChatWorkspace() {
       setDashboard(prevDashboard);
       setActionError(isRtl ? "تعذر الاتصال لتحديث النشاط." : "Network error updating activity.");
     } finally {
+      activityLockRef.current = false;
       setBusyActivityCategory(null);
     }
   }
@@ -354,6 +402,8 @@ export function ChatWorkspace() {
   }
 
   async function deleteConversation(id: string) {
+    if (deletingConvIdsRef.current.has(id)) return;
+    deletingConvIdsRef.current.add(id);
     try {
       const res = await fetch(`/api/conversations/${id}`, { method: "DELETE" });
       if (res.ok) {
@@ -365,10 +415,14 @@ export function ChatWorkspace() {
       }
     } catch {
       setActionError(isRtl ? "تعذر حذف المحادثة." : "Failed to delete conversation.");
+    } finally {
+      deletingConvIdsRef.current.delete(id);
     }
   }
 
   async function handleDeleteMeal(id: string) {
+    if (deletingMealIdsRef.current.has(id)) return;
+    deletingMealIdsRef.current.add(id);
     // 0ms Optimistic UI removal with automatic rollback if server fails
     const prevDashboard = dashboard;
     const removed = dashboard.meals.find((m) => m.id === id);
@@ -401,6 +455,8 @@ export function ChatWorkspace() {
     } catch {
       setDashboard(prevDashboard);
       setActionError(isRtl ? "تعذر حذف الوجبة." : "Failed to delete meal.");
+    } finally {
+      deletingMealIdsRef.current.delete(id);
     }
   }
 
@@ -408,6 +464,8 @@ export function ChatWorkspace() {
     id: string,
     patch: { name?: string; calories?: number; quantityGrams?: number }
   ) {
+    if (editingMealIdsRef.current.has(id)) return;
+    editingMealIdsRef.current.add(id);
     try {
       const res = await fetch(`/api/meals/${id}`, {
         method: "PATCH",
@@ -421,10 +479,14 @@ export function ChatWorkspace() {
       }
     } catch {
       setActionError(isRtl ? "تعذر تعديل الوجبة." : "Failed to update meal.");
+    } finally {
+      editingMealIdsRef.current.delete(id);
     }
   }
 
   async function handleLogout() {
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
     setActionError(null);
     try {
       const res = await fetch("/api/auth/sign-out", { method: "POST" });
@@ -434,10 +496,12 @@ export function ChatWorkspace() {
           data.error ||
             (isRtl ? "تعذر تسجيل الخروج حالياً، يرجى المحاولة مجدداً." : "Sign out failed. Please try again.")
         );
+        loggingOutRef.current = false;
         return;
       }
       window.location.href = "/sign-in";
     } catch {
+      loggingOutRef.current = false;
       setActionError(
         isRtl ? "تعذر الاتصال بالخادم لتسجيل الخروج." : "Network error while signing out. Please retry."
       );
@@ -677,8 +741,9 @@ export function ChatWorkspace() {
     if (isListening) stopVoiceRecognition();
     const text = (textOverride ?? input).trim();
     const pendingImg = textOverride ? null : attachedImage;
-    if ((!text && !pendingImg) || sending) return;
+    if ((!text && !pendingImg) || sending || sendingRef.current) return;
 
+    sendingRef.current = true;
     const displayUserText =
       text ||
       (isRtl
@@ -688,6 +753,7 @@ export function ChatWorkspace() {
     setInput("");
     if (pendingImg) setAttachedImage(null);
     setActionError(null);
+    setNewChatNotice(null);
     setMessages((prev) => [
       ...prev,
       { id: tempId, clientKey: tempId, role: "user", content: displayUserText },
@@ -764,6 +830,7 @@ export function ChatWorkspace() {
         },
       ]);
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }
@@ -800,10 +867,7 @@ export function ChatWorkspace() {
             user={user}
             conversations={conversations}
             activeId={activeConvId}
-            onNewChat={() => {
-              setActiveConvId(null);
-              setMessages([]);
-            }}
+            onNewChat={startNewChat}
             onSelectConv={loadConversation}
             onDeleteConv={deleteConversation}
             onLogout={handleLogout}
@@ -937,6 +1001,16 @@ export function ChatWorkspace() {
           </div>
         </header>
 
+        {newChatNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mizan-surface-enter pointer-events-none relative z-10 mx-auto mt-2 w-fit rounded-full border border-primary-green/30 bg-emerald-50/95 px-3.5 py-1 text-[11.5px] font-bold text-primary-green shadow-xs"
+          >
+            {newChatNotice}
+          </div>
+        )}
+
         {actionError && (
           <div
             role="alert"
@@ -989,9 +1063,10 @@ export function ChatWorkspace() {
               </div>
             ) : messages.length === 0 ? (
               <motion.div
-                initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+                key={`welcome-${welcomeResetKey}`}
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 12, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
                 className="py-6 sm:py-10 text-center space-y-4 sm:space-y-6"
               >
                 <div className="mx-auto flex justify-center">

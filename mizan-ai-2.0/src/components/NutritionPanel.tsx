@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import {
   Trash2,
@@ -105,8 +105,12 @@ export function NutritionPanel({
   const [editName, setEditName] = useState("");
   const [editCalories, setEditCalories] = useState("");
   const [savedUsualIds, setSavedUsualIds] = useState<Record<string, boolean>>({});
+  const savingUsualIdsRef = useRef<Set<string>>(new Set());
+  const savingEditRef = useRef(false);
 
   async function saveMealAsUsual(m: DashboardMeal) {
+    if (savingUsualIdsRef.current.has(m.id) || savedUsualIds[m.id]) return;
+    savingUsualIdsRef.current.add(m.id);
     try {
       const res = await fetch("/api/usual-meals", {
         method: "POST",
@@ -127,6 +131,8 @@ export function NutritionPanel({
       }
     } catch {
       // ignore transient error
+    } finally {
+      savingUsualIdsRef.current.delete(m.id);
     }
   }
 
@@ -137,17 +143,22 @@ export function NutritionPanel({
   }
 
   async function saveEdit(id: string) {
-    if (!onEditMeal) return;
+    if (!onEditMeal || savingEditRef.current) return;
     const cleanName = editName.trim();
     const calNum = editCalories.trim() ? Number(editCalories) : NaN;
     const hasValidName = cleanName.length > 0;
     const hasValidCal = Number.isFinite(calNum) && calNum >= 0 && calNum <= 8000;
     if (!hasValidName && !hasValidCal) return;
-    await onEditMeal(id, {
-      name: hasValidName ? cleanName : undefined,
-      calories: hasValidCal ? calNum : undefined,
-    });
-    setEditingId(null);
+    savingEditRef.current = true;
+    try {
+      await onEditMeal(id, {
+        name: hasValidName ? cleanName : undefined,
+        calories: hasValidCal ? calNum : undefined,
+      });
+      setEditingId(null);
+    } finally {
+      savingEditRef.current = false;
+    }
   }
 
   // Always resolve the 4 selectable movement/activity types so the 5th pillar is NEVER missing

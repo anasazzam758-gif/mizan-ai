@@ -5,6 +5,7 @@ import Link from "next/link";
 import { MizanLogo } from "./MizanLogo";
 import {
   Plus,
+  Check,
   MessageSquare,
   Trash2,
   Database,
@@ -58,7 +59,25 @@ export function ChatSidebar({
   onCloseMobile,
 }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [justResetNewChat, setJustResetNewChat] = useState(false);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+    };
+  }, []);
+
+  function handleNewChatClick() {
+    onNewChat();
+    setJustResetNewChat(true);
+    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = setTimeout(() => {
+      setJustResetNewChat(false);
+    }, 1200);
+    onCloseMobile?.();
+  }
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -103,17 +122,30 @@ export function ChatSidebar({
         )}
       </div>
 
-      {/* New Chat Button */}
+      {/* New Chat Button (100% client-side — zero DB write; safe to click repeatedly) */}
       <button
         type="button"
-        onClick={() => {
-          onNewChat();
-          onCloseMobile?.();
-        }}
-        className="mb-2.5 md:mb-3 flex w-full items-center justify-center gap-1 rounded-xl bg-dark-green px-2 py-1.5 md:px-3 md:py-2 text-[11px] md:text-xs font-bold text-white hover:bg-primary-green transition cursor-pointer"
+        onClick={handleNewChatClick}
+        className={`mb-2.5 md:mb-3 flex w-full items-center justify-center gap-1 rounded-xl px-2 py-1.5 md:px-3 md:py-2 text-[11px] md:text-xs font-bold text-white active:scale-[0.97] transition-all duration-150 cursor-pointer ${
+          justResetNewChat
+            ? "bg-primary-green ring-2 ring-primary-green/30"
+            : "bg-dark-green hover:bg-primary-green"
+        }`}
       >
-        <Plus className="h-3.5 w-3.5 md:h-4 md:w-4 shrink-0" aria-hidden="true" />
-        <span className="truncate">{isRtl ? "محادثة جديدة" : "New Chat"}</span>
+        {justResetNewChat ? (
+          <Check className="h-3.5 w-3.5 md:h-4 md:w-4 shrink-0" aria-hidden="true" />
+        ) : (
+          <Plus className="h-3.5 w-3.5 md:h-4 md:w-4 shrink-0" aria-hidden="true" />
+        )}
+        <span className="truncate">
+          {justResetNewChat
+            ? isRtl
+              ? "جاهز لمحادثة جديدة"
+              : "New Chat Ready"
+            : isRtl
+            ? "محادثة جديدة"
+            : "New Chat"}
+        </span>
       </button>
 
       {/* Conversations List */}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CheckCircle2, Flame, Activity, AlertTriangle, Database, Utensils, HelpCircle, Bookmark, BookmarkCheck, SlidersHorizontal } from "lucide-react";
 import { localizeApiError } from "@/lib/i18n/error-messages";
 
@@ -48,6 +48,11 @@ export function NutritionCard({
   const [usualError, setUsualError] = useState<string | null>(null);
   const [mealType, setMealType] = useState<string>(String(card.data?.mealType || "lunch"));
   const [gramsInput, setGramsInput] = useState<string>(String(Number(card.data?.quantityGrams || 100)));
+
+  // Synchronous double-click locks so rapid taps never send duplicate DB inserts
+  const loggingRef = useRef(false);
+  const savingUsualRef = useRef(false);
+  const confirmChoiceRef = useRef(false);
 
   if (!card || card.type === "none" || !card.data) return null;
 
@@ -186,7 +191,8 @@ export function NutritionCard({
     if (candidates.length === 0) return null;
 
     const handleQuickPick = (replyText: string) => {
-      if (!onQuickReply || confirmChoiceSent) return;
+      if (!onQuickReply || confirmChoiceSent || confirmChoiceRef.current) return;
+      confirmChoiceRef.current = true;
       setConfirmChoiceSent(true);
       onQuickReply(replyText);
     };
@@ -328,6 +334,8 @@ export function NutritionCard({
         onRequireAuth();
         return;
       }
+      if (loggingRef.current || logged) return;
+      loggingRef.current = true;
       setLogging(true);
       setLogError(null);
       try {
@@ -373,6 +381,7 @@ export function NutritionCard({
       } catch {
         setLogError(isRtl ? "تعذر الاتصال بالخادم." : "Network error while logging meals.");
       } finally {
+        loggingRef.current = false;
         setLogging(false);
       }
     }
@@ -501,6 +510,8 @@ export function NutritionCard({
         onRequireAuth();
         return;
       }
+      if (loggingRef.current || logged) return;
+      loggingRef.current = true;
       setLogging(true);
       setLogError(null);
       try {
@@ -544,6 +555,7 @@ export function NutritionCard({
       } catch {
         setLogError(isRtl ? "تعذر الاتصال بالخادم." : "Network error while logging meal.");
       } finally {
+        loggingRef.current = false;
         setLogging(false);
       }
     }
@@ -697,6 +709,8 @@ export function NutritionCard({
         onRequireAuth();
         return;
       }
+      if (loggingRef.current || logged) return;
+      loggingRef.current = true;
       setLogging(true);
       setLogError(null);
       try {
@@ -738,6 +752,7 @@ export function NutritionCard({
       } catch {
         setLogError(isRtl ? "تعذر الاتصال بالخادم لحفظ الوجبة." : "Network error while saving meal.");
       } finally {
+        loggingRef.current = false;
         setLogging(false);
       }
     }
@@ -891,6 +906,8 @@ export function NutritionCard({
                     onRequireAuth();
                     return;
                   }
+                  if (savingUsualRef.current || savedAsUsual) return;
+                  savingUsualRef.current = true;
                   setSavingUsual(true);
                   setUsualError(null);
                   try {
@@ -934,6 +951,7 @@ export function NutritionCard({
                   } catch {
                     setUsualError(isRtl ? "تعذر الاتصال بالخادم." : "Network error.");
                   } finally {
+                    savingUsualRef.current = false;
                     setSavingUsual(false);
                   }
                 }}
