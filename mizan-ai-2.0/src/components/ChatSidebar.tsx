@@ -81,13 +81,13 @@ export function ChatSidebar({
   return (
     <aside
       aria-label={isRtl ? "القائمة الجانبية للمحادثات" : "Conversations navigation"}
-      className="flex h-full flex-col bg-off-white border-e border-border-warm p-3"
+      className="flex h-full flex-col bg-off-white border-e border-border-warm p-2 md:p-3"
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-1 pb-3">
-        <Link href="/" className="flex items-center gap-2">
-          <MizanLogo size={30} />
-          <span className="text-base font-extrabold text-dark-green">
+      <div className="flex items-center justify-between px-0.5 pb-2.5 md:px-1 md:pb-3">
+        <Link href="/" className="flex items-center gap-1.5 md:gap-2 min-w-0">
+          <MizanLogo size={26} />
+          <span className="text-sm md:text-base font-extrabold text-dark-green truncate">
             {isRtl ? "ميزانك" : "Mizanak"}
           </span>
         </Link>
@@ -96,9 +96,9 @@ export function ChatSidebar({
             type="button"
             onClick={onCloseMobile}
             aria-label={isRtl ? "إغلاق القائمة" : "Close sidebar"}
-            className="md:hidden rounded-lg p-1.5 text-dark-green/75 hover:bg-white cursor-pointer"
+            className="md:hidden rounded-lg p-1 text-dark-green/75 hover:bg-white cursor-pointer"
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         )}
       </div>
@@ -110,10 +110,10 @@ export function ChatSidebar({
           onNewChat();
           onCloseMobile?.();
         }}
-        className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-dark-green px-3 py-2 text-xs font-bold text-white hover:bg-primary-green transition cursor-pointer"
+        className="mb-2.5 md:mb-3 flex w-full items-center justify-center gap-1 rounded-xl bg-dark-green px-2 py-1.5 md:px-3 md:py-2 text-[11px] md:text-xs font-bold text-white hover:bg-primary-green transition cursor-pointer"
       >
-        <Plus className="h-4 w-4" aria-hidden="true" />
-        {isRtl ? "محادثة جديدة" : "New Conversation"}
+        <Plus className="h-3.5 w-3.5 md:h-4 md:w-4 shrink-0" aria-hidden="true" />
+        <span className="truncate">{isRtl ? "محادثة جديدة" : "New Chat"}</span>
       </button>
 
       {/* Conversations List */}

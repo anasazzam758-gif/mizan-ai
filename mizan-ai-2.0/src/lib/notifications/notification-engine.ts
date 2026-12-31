@@ -108,6 +108,7 @@ export interface RecentNotificationRecord {
 
 export interface UserNotificationContext {
   userId: string;
+  userName?: string | null;
   now?: Date;
   timezone?: string | null;
   preferences: NotificationPreferences;
@@ -564,6 +565,9 @@ export function evaluateSmartNotifications(ctx: UserNotificationContext): {
   );
 
   const rawCandidates: NotificationCandidate[] = [];
+  const firstName = ctx.userName?.trim().split(/\s+/)[0] || "";
+  const arName = firstName ? ` يا ${firstName}` : "";
+  const enName = firstName ? `, ${firstName}` : "";
 
   // 1. FEATURE 2 — Scenario E: Daily Goals Achieved (verified real recorded data only!)
   const metMacros =
@@ -580,15 +584,15 @@ export function evaluateSmartNotifications(ctx: UserNotificationContext): {
       category: "achievement",
       priority: "high",
       dedupeKey: `achievement:daily_goals:${localDate}`,
-      title: lang === "ar" ? "إنجاز رائع اليوم! 💪" : "Daily goals achieved! 💪",
+      title: lang === "ar" ? `إنجاز رائع اليوم${arName}! 💪` : `Daily goals achieved${enName}! 💪`,
       body:
         lang === "ar"
-          ? "يا بطل! حققت أهدافك الغذائية اليوم. استمر، كل يوم عم تقرب أكتر من هدفك! 💪"
-          : "Awesome job! You hit your daily nutrition goals today. Every consistent day brings you closer to your goal! 💪",
+          ? `يا بطل${arName}! حققت أهدافك الغذائية اليوم. أنت قدها — استمر، كل يوم عم تقرب أكتر من هدفك! 💪`
+          : `Awesome job${enName}! You hit your daily nutrition goals today. You've got this—every consistent day brings you closer! 💪`,
       safePushBody:
         lang === "ar"
-          ? "يا بطل! حققت إنجازاً رائعاً في ميزانك اليوم 💪"
-          : "Awesome job! You hit a daily milestone in Mizanak today 💪",
+          ? `يا بطل${arName}! حققت إنجازاً رائعاً في ميزانك اليوم 💪`
+          : `Awesome job${enName}! You hit a daily milestone in Mizanak today 💪`,
       actionUrl: "/activity",
       reasonCode: "daily_goals_completed",
       requiresAiEnhancement: false,
@@ -717,20 +721,23 @@ export function evaluateSmartNotifications(ctx: UserNotificationContext): {
       factualContext: { calPct, remainingCalories },
     });
   } else if (ctx.todayMeals.length >= 1 && calPct > 105 && localHour <= 21) {
-    // Supportive, non-shaming message; NEVER encourages skipping meals or extreme restriction
+    // Supportive, non-shaming human encouragement; NEVER encourages skipping meals or extreme restriction
     rawCandidates.push({
       category: "calorie_goal",
       priority: "low",
       dedupeKey: `calorie_goal:gentle_balance:${localDate}`,
-      title: lang === "ar" ? "توازن مرن ليومك 🌿" : "Gentle balance for your day 🌿",
+      title:
+        lang === "ar"
+          ? `ما تستسلم${arName} — أنت قدها! 🌿`
+          : `Keep going${enName} — you've got this! 🌿`,
       body:
         lang === "ar"
-          ? "برافو على تسجيلك الصادق اليوم! تجاوزنا الهدف شوي، وهذا طبيعي تماماً—ركّز على اختيارات خفيفة ومغذية ومريحة، وغداً يوم جديد."
-          : "Great job staying consistent with logging today! You went a bit over target and that's completely normal—focus on light, nourishing choices and fresh balance tomorrow.",
+          ? `برافو على تسجيلك الصادق اليوم${arName}! ممكن يصير معك يوم هيك ونتجاوز الهدف شوي، وهذا طبيعي جداً—لو تمشي شوي زيادة اليوم وبكرة بيمشي الحال وبنرجع أقوى 💪`
+          : `Great job staying honest with logging today${enName}! Days like this happen to everyone—a short light walk today if you feel up to it, and tomorrow is a fresh start. You've got this! 💪`,
       safePushBody:
         lang === "ar"
-          ? "برافو على التزامك بالتسجيل اليوم في ميزانك 🌿"
-          : "Great job keeping up with your logging today in Mizanak 🌿",
+          ? `ما تستسلم${arName}! أنت قدها — مشية خفيفة اليوم وبكرة يوم جديد في ميزانك 🌿`
+          : `Keep going${enName}! You've got this—a fresh start awaits in Mizanak 🌿`,
       actionUrl: "/",
       reasonCode: "exceeded_calorie_target_supportive",
       requiresAiEnhancement: false,
@@ -940,6 +947,91 @@ export function evaluateSmartNotifications(ctx: UserNotificationContext): {
     });
   }
 
+  // 11. Interval Post-Meal Follow-up (2 to 3.5 hours after the latest meal, before quiet hours)
+  // Placed after exercise-gap & monthly recap so milestone alerts keep priority when eligible.
+  if (
+    ctx.todayMeals.length >= 1 &&
+    ctx.todayMeals.length <= 4 &&
+    calPct < 90 &&
+    localHour >= 9 &&
+    localHour < ctx.preferences.quietHoursStart &&
+    localHour <= 20
+  ) {
+    const latestMealMs = ctx.todayMeals.reduce((latest, m) => {
+      const ts = new Date(m.createdAt).getTime();
+      return Number.isFinite(ts) && ts > latest ? ts : latest;
+    }, 0);
+    const hoursSinceLastMeal =
+      latestMealMs > 0 ? (now.getTime() - latestMealMs) / (1000 * 60 * 60) : -1;
+
+    if (hoursSinceLastMeal >= 2.0 && hoursSinceLastMeal <= 3.5) {
+      rawCandidates.push({
+        category: "meal_reminder",
+        priority: "low",
+        dedupeKey: `meal_reminder:post_meal_followup:${localDate}:${ctx.todayMeals.length}`,
+        title: lang === "ar" ? "متابعة سريعة من ميزانك 💧" : "Quick Mizanak check-in 💧",
+        body:
+          lang === "ar"
+            ? "عدّت ساعتين وشوي على آخر وجبة—لا تنسَ شرب الماء! شو ناوي تكون وجبتك الجاية؟"
+            : "It's been 2–3 hours since your last meal—remember to hydrate! Ready to plan or log your next meal?",
+        safePushBody:
+          lang === "ar"
+            ? "عدّت ساعتين على آخر وجبة—لا تنسَ الماء وخطط لوجبتك الجاية 💧"
+            : "2–3 hours since your last meal—stay hydrated and check your next meal 💧",
+        actionUrl: "/",
+        reasonCode: "post_meal_followup_2_3h",
+        requiresAiEnhancement: false,
+        factualContext: {
+          hoursSinceLastMeal: Math.round(hoursSinceLastMeal * 10) / 10,
+          todayMealsCount: ctx.todayMeals.length,
+          remainingCalories,
+        },
+      });
+    }
+  }
+
+  // 12. End-of-Day Human Motivation & Bounce-Back Support (19:00 .. < quietHoursStart)
+  // Fires gently in the evening when goals aren't 100% finished yet so the user feels supported by a real coach
+  if (
+    !metMacros &&
+    !metAllRings &&
+    localHour >= 19 &&
+    localHour < ctx.preferences.quietHoursStart &&
+    localHour <= 21 &&
+    (ctx.todayMeals.length >= 1 || ctx.todayActivities.length >= 1 || ctx.recentMeals14d.length >= 1)
+  ) {
+    const needsLightWalk = ctx.todayActivities.length === 0;
+    rawCandidates.push({
+      category: "ai_suggestion",
+      priority: "low",
+      dedupeKey: `evening_encouragement:${localDate}`,
+      title:
+        lang === "ar"
+          ? `ما تستسلم${arName} — أنت قدها! 💚`
+          : `Don't give up${enName} — you've got this! 💚`,
+      body:
+        lang === "ar"
+          ? needsLightWalk
+            ? `ممكن يصير معك يوم طويل أو غير مثالي${arName}، ولكن أنت قدها! لو تمشي شوي زيادة اليوم وترتاح منيح، بكرة بيمشي الحال وبنرجع أقوى 💪`
+            : `يعطيك العافية على مجهودك اليوم${arName}! حتى لو اليوم ما كان مثالي بالكامل، الاستمرارية هي السر — أنت قدها وبكرة يوم جديد وأحلى 💪`
+          : needsLightWalk
+          ? `Not every day has to be perfect${enName}, and you've totally got this! A short light walk tonight if you can, good rest, and tomorrow we come back even stronger 💪`
+          : `Proud of your effort today${enName}! Even if today wasn't perfect, consistency wins—you've got this and tomorrow is a fresh win 💪`,
+      safePushBody:
+        lang === "ar"
+          ? `رسالة تشجيع مسائية من ميزانك${arName}: ما تستسلم، أنت قدها وبكرة أحلى 💚`
+          : `Evening boost from Mizanak${enName}: keep going, you've got this 💚`,
+      actionUrl: "/",
+      reasonCode: "evening_encouragement",
+      requiresAiEnhancement: false,
+      factualContext: {
+        localHour,
+        todayMealsCount: ctx.todayMeals.length,
+        needsLightWalk,
+      },
+    });
+  }
+
   // Sort candidates by priority (critical > high > normal > low) and pick the FIRST that passes timing & anti-spam!
   const priorityOrder: Record<NotificationPriority, number> = {
     critical: 4,
@@ -973,5 +1065,204 @@ export function evaluateSmartNotifications(ctx: UserNotificationContext): {
     selected: null,
     suppressedReasons,
     weeklySummary,
+  };
+}
+
+export type ProactiveCheckInMode =
+  | "morning_initiation"
+  | "post_meal_followup"
+  | "late_night_catchup"
+  | "daytime_default";
+
+export interface ProactiveCheckInState {
+  mode: ProactiveCheckInMode;
+  localHour: number;
+  headlineAr: string;
+  headlineEn: string;
+  subtitleAr: string;
+  subtitleEn: string;
+  primaryAction: {
+    labelAr: string;
+    labelEn: string;
+    promptAr: string;
+    promptEn: string;
+  };
+  secondaryAction: {
+    labelAr: string;
+    labelEn: string;
+    promptAr: string;
+    promptEn: string;
+  };
+}
+
+/**
+ * Computes timezone-accurate proactive AI conversation check-ins when a user opens Mizanak:
+ * 1) Morning Initiation (05:00-11:59, 0 meals): "صباح الخير، شو أكلت اليوم؟" + On-Demand Meal Planner
+ * 2) Interval Post-Meal Follow-up (2-3.5h since last meal, daytime, kcal remaining): Hydration + Next Meal
+ * 3) Late-Night Catch-up (21:00-04:59, 0 meals): Zero missed-morning spam — quick catch-up log OR tomorrow's plan
+ * 4) Daytime Default: Personalized coach greeting + quick meal plan / logging actions
+ */
+export function getProactiveChatCheckIn(params: {
+  userName?: string | null;
+  timezone?: string | null;
+  now?: Date;
+  todayMealsCount: number;
+  latestMealCreatedAt?: Date | string | null;
+  remainingCalories: number;
+}): ProactiveCheckInState {
+  const now = params.now ?? new Date();
+  const localHour = getLocalHour(params.timezone, now);
+  const firstName = params.userName?.trim().split(/\s+/)[0] || "";
+  const arName = firstName ? ` يا ${firstName}` : "";
+  const enName = firstName ? `, ${firstName}` : "";
+  const remCal = Math.max(0, Math.round(params.remainingCalories));
+
+  // 1. Morning Initiation (05:00 .. 11:59 with no meals logged yet)
+  if (localHour >= 5 && localHour < 12 && params.todayMealsCount === 0) {
+    return {
+      mode: "morning_initiation",
+      localHour,
+      headlineAr: `صباح الخير${arName}، شو أكلت اليوم؟`,
+      headlineEn: `Good morning${enName}, what have you eaten today?`,
+      subtitleAr:
+        "ابدأ يومك صح—اكتب فطورك لأحسبلك السعرات والماكروز فوراً، أو اطلب خطة وجبات مخصّصة ليومك وأسبوعك حسب هدفك وميزانيتك.",
+      subtitleEn:
+        "Start your day strong—tell me your breakfast to log it instantly, or build a custom daily/weekly meal plan tailored to your goals and budget.",
+      primaryAction: {
+        labelAr: "ابني لي خطة وجبات اليوم / الأسبوع",
+        labelEn: "Build my daily / weekly meal plan",
+        promptAr: "بدي خطة وجبات مخصّصة ليومي وأسبوعي حسب هدفي وميزانيتي",
+        promptEn: "Build me a personalized daily and weekly meal plan for my goal and budget",
+      },
+      secondaryAction: {
+        labelAr: "شو أبلش آكل اليوم؟",
+        labelEn: "What should I eat first today?",
+        promptAr: "صباح الخير، شو أبلش آكل اليوم ضمن سعراتي وهدفي؟",
+        promptEn: "Good morning, what should I eat first today within my calorie target?",
+      },
+    };
+  }
+
+  // 2. Late-Night Catch-up (21:00 .. 04:59 with 0 meals logged all day — ZERO missed-morning spam!)
+  if ((localHour >= 21 || localHour < 5) && params.todayMealsCount === 0) {
+    return {
+      mode: "late_night_catchup",
+      localHour,
+      headlineAr: `مساء الخير${arName} — يومك كان مشغول اليوم؟`,
+      headlineEn: `Good evening${enName} — busy day today?`,
+      subtitleAr:
+        "ولا يهمك! ما في داعي لأي تنبيهات متأخرة—تقدر تسجّل وجبات اليوم بسرعة برسالة واحدة، أو نجهّز سوا خطة بكرا من هلق.",
+      subtitleEn:
+        "No stress and no missed-alert spam—you can log today's meals quickly in one message, or let's plan tomorrow's meals right now.",
+      primaryAction: {
+        labelAr: "جهّز لي خطة وجبات بكرا",
+        labelEn: "Plan tomorrow's meals",
+        promptAr: "بدي نجهّز خطة وجبات بكرا حسب هدفي وميزانيتي",
+        promptEn: "Let's build tomorrow's meal plan based on my goal and budget",
+      },
+      secondaryAction: {
+        labelAr: "تسجيل سريع لوجبات اليوم",
+        labelEn: "Quick catch-up log for today",
+        promptAr: "بدي أسجّل وجباتي اللي أكلتها اليوم بسرعة برسالة واحدة",
+        promptEn: "I want to quickly catch up and log all the meals I ate today",
+      },
+    };
+  }
+
+  // 3. Interval Post-Meal Follow-up (2 to 3.5 hours after latest meal during daytime, with calories left)
+  if (
+    params.todayMealsCount >= 1 &&
+    params.latestMealCreatedAt &&
+    localHour >= 9 &&
+    localHour < 21 &&
+    remCal > 150
+  ) {
+    const latestMs = new Date(params.latestMealCreatedAt).getTime();
+    const hoursElapsed = Number.isFinite(latestMs)
+      ? (now.getTime() - latestMs) / (1000 * 60 * 60)
+      : -1;
+    if (hoursElapsed >= 2.0 && hoursElapsed <= 3.5) {
+      return {
+        mode: "post_meal_followup",
+        localHour,
+        headlineAr: `كيف وضعك بعد آخر وجبة${arName}؟ 💧`,
+        headlineEn: `How are you feeling since your last meal${enName}? 💧`,
+        subtitleAr: `عدّت ساعتين وشوي على آخر وجبة—لا تنسَ شرب الماء! تبقّى لك ${remCal} سعرة اليوم، تحب تقترح عليك وجبتك الجاية؟`,
+        subtitleEn: `It's been 2–3 hours since your last meal—stay hydrated! You have ${remCal} kcal left today—want a smart next-meal idea?`,
+        primaryAction: {
+          labelAr: "اقترح لي وجبتي الجاية ضمن سعراتي",
+          labelEn: "Suggest my next meal within calories",
+          promptAr: `تبقّى لي ${remCal} سعرة، شو أفضل وجبة جاية أقدر آكلها الآن؟`,
+          promptEn: `I have ${remCal} kcal remaining—what's the best next meal I can eat right now?`,
+        },
+        secondaryAction: {
+          labelAr: "ابني لي خطة باقي اليوم",
+          labelEn: "Plan the rest of my day",
+          promptAr: "اعمل لي خطة لباقي وجباتي اليوم حسب سعراتي وميزانيتي",
+          promptEn: "Plan the rest of my meals today based on my remaining calories and budget",
+        },
+      };
+    }
+  }
+
+  // 3b. Warm End-of-Day Encouragement (19:00 .. 04:59 when user already logged meals today)
+  if ((localHour >= 19 || localHour < 5) && params.todayMealsCount >= 1) {
+    const wentOver = params.remainingCalories < -80;
+    return {
+      mode: "late_night_catchup",
+      localHour,
+      headlineAr: wentOver
+        ? `ما تستسلم${arName} — أنت قدها! 💪`
+        : `يعطيك العافية على يومك${arName} 💚`,
+      headlineEn: wentOver
+        ? `Don't give up${enName} — you've got this! 💪`
+        : `Great effort today${enName} 💚`,
+      subtitleAr: wentOver
+        ? "طبيعي جداً يصير يوم تتجاوز فيه السعرات شوي — امشي شوي زيادة اليوم (15–20 دقيقة خفيفة)، اشرب مي، وبكرة بيمشي الحال وبنرجع أقوى!"
+        : `سجّلت ${params.todayMealsCount} وجبات اليوم وبقي لك ${remCal} سعرة. تحب نختم يومك بعشاء خفيف أو نجهّز سوا خطة بكرا؟`,
+      subtitleEn: wentOver
+        ? "Going a bit over happens to everyone—a light 15–20 min walk tonight, good hydration, and tomorrow is a fresh win!"
+        : `You logged ${params.todayMealsCount} meals today with ${remCal} kcal left. Want a light evening option or tomorrow's plan?`,
+      primaryAction: {
+        labelAr: wentOver ? "كيف أوازن يومي وبكرا بذكاء؟" : "اقترح لي عشاء خفيف مناسب لي",
+        labelEn: wentOver ? "How do I bounce back smartly?" : "Suggest a light dinner for me",
+        promptAr: wentOver
+          ? "اليوم تجاوزت سعراتي شوي، كيف أوازن الليلة وبكرا بدون حرمان؟"
+          : `تبقّى لي ${remCal} سعرة، اقترح لي عشاء خفيف ومشبع مناسب لهدفي`,
+        promptEn: wentOver
+          ? "I went a bit over my calories today—how can I balance tonight and tomorrow without restriction?"
+          : `I have ${remCal} kcal left—suggest a light, filling dinner for my goal`,
+      },
+      secondaryAction: {
+        labelAr: "جهّز لي خطة وجبات بكرا",
+        labelEn: "Plan tomorrow's meals",
+        promptAr: "بدي نجهّز خطة وجبات بكرا حسب هدفي وميزانيتي",
+        promptEn: "Let's build tomorrow's meal plan based on my goal and budget",
+      },
+    };
+  }
+
+  // 4. Default Daytime Welcome
+  return {
+    mode: "daytime_default",
+    localHour,
+    headlineAr: `أهلاً بك في ميزانك${arName}!`,
+    headlineEn: `Welcome to Mizanak${enName}!`,
+    subtitleAr:
+      "أنا مساعدك الغذائي الذكي. اسألني عن أي طعام، سجّل وجباتك بسهولة، أو ابني خطة وجبات مخصّصة حسب هدفك وصحتك وميزانيتك.",
+    subtitleEn:
+      "I'm your intelligent nutrition coach. Ask about any food, log meals in one click, or build a custom plan tailored to your goal, health, and budget.",
+    primaryAction: {
+      labelAr: "ابني لي خطة وجبات مخصّصة",
+      labelEn: "Build my custom meal plan",
+      promptAr: "بدي خطة وجبات مخصّصة حسب هدفي وميزانيتي",
+      promptEn: "Build me a personalized meal plan tailored to my goal and budget",
+    },
+    secondaryAction: {
+      labelAr: "كيف أحسب احتياجي من البروتين والكارب؟",
+      labelEn: "How are protein & carbs calculated?",
+      promptAr: "كيف أحسب احتياجي اليومي من البروتين والكارب والدهون والسعرات حسب وزني وهدفي؟",
+      promptEn: "How do I calculate my daily protein, carbs, fats, and calories for my weight and goal?",
+    },
   };
 }

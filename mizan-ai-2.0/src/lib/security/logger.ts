@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 
-const SENSITIVE_KEYS = /password|secret|token|key|authorization|cookie|database_url/i;
+const SENSITIVE_KEYS =
+  /password|secret|token|key|authorization|cookie|database_url|health_?condition|medical_?condition|diagnosis|allerg(y|ies)|medication|insulin|health_?data/i;
 
 export function redactObject(obj: unknown): unknown {
   if (obj === null || obj === undefined) return obj;

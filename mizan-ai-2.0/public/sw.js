@@ -40,7 +40,7 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: "/icon.svg",
+      icon: "/mizanak-logo.png",
       badge: "/icon.svg",
       tag: payload.tag,
       lang: payload.lang,

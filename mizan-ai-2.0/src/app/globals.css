@@ -24,7 +24,29 @@ html {
 body {
   background-color: var(--color-primary-bg);
   color: var(--color-dark-green);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-cairo), var(--font-jakarta), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+@keyframes mizan-splash-progress {
+  0% {
+    transform: scaleX(0.08);
+  }
+  70% {
+    transform: scaleX(0.86);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.mizan-splash-bar {
+  animation: mizan-splash-progress 2.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mizan-splash-bar {
+    animation: none;
+  }
 }
 
 :focus-visible {

@@ -27,10 +27,11 @@ export default function FoodExplorerPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
     const t = setTimeout(() => {
       setLoading(true);
       setLoadError(null);
-      fetch(`/api/foods?q=${encodeURIComponent(query)}`)
+      fetch(`/api/foods?q=${encodeURIComponent(query)}`, { signal: controller.signal })
         .then((r) => {
           if (!r.ok) throw new Error("Failed to load foods");
           return r.json();
@@ -39,14 +40,20 @@ export default function FoodExplorerPage() {
           setFoods(d.foods || []);
           setIsSuggestion(Boolean(d.isSuggestion));
         })
-        .catch(() => {
+        .catch((err) => {
+          if (err instanceof Error && err.name === "AbortError") return;
           setFoods([]);
           setIsSuggestion(false);
           setLoadError(isRtl ? "تعذر تحميل قاعدة بيانات الأطعمة." : "Unable to load food database.");
         })
-        .finally(() => setLoading(false));
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
     }, 250);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
   }, [query, isRtl]);
 
   return (
@@ -102,9 +109,22 @@ export default function FoodExplorerPage() {
         )}
 
         {loading ? (
-          <p role="status" className="text-center text-sm text-dark-green/75 py-10">
-            {isRtl ? "جارٍ البحث في قاعدة البيانات..." : "Searching database..."}
-          </p>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading foods">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="rounded-2xl border border-border-warm bg-white p-4 space-y-3 animate-pulse">
+                <div className="flex justify-between gap-2">
+                  <div className="h-4 w-32 rounded-lg bg-border-warm/70" />
+                  <div className="h-5 w-16 rounded-full bg-border-warm/70" />
+                </div>
+                <div className="h-3 w-28 rounded bg-border-warm/60" />
+                <div className="flex justify-between pt-2 border-t border-border-warm">
+                  <div className="h-3 w-12 rounded bg-border-warm/60" />
+                  <div className="h-3 w-12 rounded bg-border-warm/60" />
+                  <div className="h-3 w-12 rounded bg-border-warm/60" />
+                </div>
+              </div>
+            ))}
+          </div>
         ) : foods.length === 0 ? (
           <p className="text-center text-sm text-dark-green/75 py-10">
             {isRtl ? "لم يتم العثور على أصناف مطابقة." : "No matching foods found."}

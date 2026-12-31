@@ -5,7 +5,7 @@ import { verifySameOrigin } from "@/lib/security/csrf";
 import { checkRateLimitDistributed } from "@/lib/security/rate-limit";
 import { getVapidConfig, isValidPushEndpoint } from "@/lib/notifications/web-push";
 import {
-  deliverPushForNotification,
+  deliverPushForNotificationDetailed,
   getUserNotificationPreferences,
   listUserPushSubscriptions,
   removePushSubscription,
@@ -150,7 +150,7 @@ export async function PUT(req: Request) {
     `) as Record<string, unknown>[];
 
     const row = inserted[0];
-    const sentCount = await deliverPushForNotification(
+    const delivery = await deliverPushForNotificationDetailed(
       {
         id: String(row.id),
         userId: user.id,
@@ -170,7 +170,21 @@ export async function PUT(req: Request) {
       prefs.language
     );
 
-    return NextResponse.json({ ok: sentCount > 0, sentCount }, { headers: NO_STORE });
+    return NextResponse.json(
+      {
+        ok: delivery.sentCount > 0,
+        sentCount: delivery.sentCount,
+        activeSubscriptions: delivery.activeSubscriptions,
+        httpStatus: delivery.lastHttpStatus,
+        error:
+          delivery.sentCount === 0
+            ? delivery.activeSubscriptions === 0
+              ? "No active push device registered for this account yet. Tap Enable Push first."
+              : delivery.lastError || "Push service rejected the notification."
+            : null,
+      },
+      { headers: NO_STORE }
+    );
   } catch {
     return NextResponse.json(
       { error: "Failed to send test push notification." },

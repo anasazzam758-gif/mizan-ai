@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/db";
+import { db, sql as neonSql } from "@/db";
+import { recordAppError } from "@/lib/monitoring/error-tracker";
 import {
   dailyActivities,
   dailyActivitySummaries,
@@ -51,7 +52,16 @@ function resolveGoals(profile: { primarySport?: string | null; activityGoals?: u
   return getDefaultActivityGoalsForSport(profile?.primarySport);
 }
 
-function mapSummaryRow(r: typeof dailyActivitySummaries.$inferSelect): DailySummaryRecord {
+function mapSummaryRow(r: {
+  activityDate: string;
+  completedCategories: unknown;
+  completedCount: number;
+  totalGoals: number;
+  completionPct: number;
+  allGoalsCompleted: boolean;
+  qualifiesForStreak: boolean;
+  isRecoveryDay: boolean;
+}): DailySummaryRecord {
   const cats = Array.isArray(r.completedCategories) ? (r.completedCategories as string[]) : [];
   return {
     activityDate: r.activityDate,
@@ -65,47 +75,198 @@ function mapSummaryRow(r: typeof dailyActivitySummaries.$inferSelect): DailySumm
   };
 }
 
+let activityTablesEnsured = false;
+
+async function ensureActivityTablesSafe(): Promise<void> {
+  if (activityTablesEnsured) return;
+  try {
+    await neonSql`
+      CREATE TABLE IF NOT EXISTS mizan_daily_activities (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id uuid NOT NULL REFERENCES mizan_users(id) ON DELETE CASCADE,
+        activity_date text NOT NULL,
+        category text NOT NULL,
+        activity_type text NOT NULL,
+        duration_minutes integer NOT NULL DEFAULT 30,
+        intensity text NOT NULL DEFAULT 'moderate',
+        is_recovery boolean NOT NULL DEFAULT false,
+        completed_at timestamptz NOT NULL DEFAULT now()
+      )
+    `;
+    await neonSql`
+      CREATE UNIQUE INDEX IF NOT EXISTS mizan_daily_act_user_date_cat_uq
+        ON mizan_daily_activities (user_id, activity_date, category)
+    `;
+    await neonSql`
+      CREATE TABLE IF NOT EXISTS mizan_daily_activity_summaries (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id uuid NOT NULL REFERENCES mizan_users(id) ON DELETE CASCADE,
+        activity_date text NOT NULL,
+        completed_categories jsonb NOT NULL DEFAULT '[]'::jsonb,
+        completed_count integer NOT NULL DEFAULT 0,
+        total_goals integer NOT NULL DEFAULT 5,
+        completion_pct integer NOT NULL DEFAULT 0,
+        all_goals_completed boolean NOT NULL DEFAULT false,
+        qualifies_for_streak boolean NOT NULL DEFAULT false,
+        is_recovery_day boolean NOT NULL DEFAULT false,
+        updated_at timestamptz NOT NULL DEFAULT now()
+      )
+    `;
+    await neonSql`
+      CREATE UNIQUE INDEX IF NOT EXISTS mizan_act_sum_user_date_uq
+        ON mizan_daily_activity_summaries (user_id, activity_date)
+    `;
+    await neonSql`
+      CREATE TABLE IF NOT EXISTS mizan_user_achievements (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id uuid NOT NULL REFERENCES mizan_users(id) ON DELETE CASCADE,
+        achievement_code text NOT NULL,
+        title_en text NOT NULL,
+        title_ar text NOT NULL,
+        unlocked_at timestamptz NOT NULL DEFAULT now(),
+        metadata jsonb
+      )
+    `;
+    await neonSql`
+      CREATE UNIQUE INDEX IF NOT EXISTS mizan_ach_user_code_uq
+        ON mizan_user_achievements (user_id, achievement_code)
+    `;
+    activityTablesEnsured = true;
+  } catch {
+    // Non-fatal fallback if DB driver is mocked or DDL restricted
+  }
+}
+
 async function buildActivityPayload(
   userId: string,
   requestedDate?: string | null,
   options?: { persistTodaySummary?: boolean }
 ) {
-  const [profileRows] = await Promise.all([
-    db.select().from(userProfiles).where(eq(userProfiles.userId, userId)).limit(1),
-  ]);
-  const profile = profileRows[0] ?? null;
+  await ensureActivityTablesSafe();
+
+  let profile:
+    | {
+        dailyCalorieTarget: number;
+        dailyProteinTarget: number;
+        dailyCarbsTarget: number;
+        dailyFatTarget: number;
+        primarySport?: string | null;
+        timezone?: string | null;
+        activityGoals?: unknown;
+      }
+    | null = null;
+
+  try {
+    const [p] = await db
+      .select({
+        dailyCalorieTarget: userProfiles.dailyCalorieTarget,
+        dailyProteinTarget: userProfiles.dailyProteinTarget,
+        dailyCarbsTarget: userProfiles.dailyCarbsTarget,
+        dailyFatTarget: userProfiles.dailyFatTarget,
+        primarySport: userProfiles.primarySport,
+        timezone: userProfiles.timezone,
+        activityGoals: userProfiles.activityGoals,
+      })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, userId))
+      .limit(1);
+    profile = p ?? null;
+  } catch {
+    try {
+      const rows = (await neonSql`
+        SELECT daily_calorie_target, daily_protein_target, daily_carbs_target, daily_fat_target
+        FROM mizan_profiles
+        WHERE user_id = ${userId}::uuid
+        LIMIT 1
+      `) as Record<string, unknown>[];
+      if (rows[0]) {
+        profile = {
+          dailyCalorieTarget: Number(rows[0].daily_calorie_target ?? 2000),
+          dailyProteinTarget: Number(rows[0].daily_protein_target ?? 130),
+          dailyCarbsTarget: Number(rows[0].daily_carbs_target ?? 220),
+          dailyFatTarget: Number(rows[0].daily_fat_target ?? 65),
+          primarySport: "general_fitness",
+          timezone: "Asia/Beirut",
+          activityGoals: null,
+        };
+      }
+    } catch {
+      profile = null;
+    }
+  }
+
   const todayDate = requestedDate || getLocalDateString(profile?.timezone);
   const weekStartDate = shiftDateString(todayDate, -6);
+  const monthStartDate = shiftDateString(todayDate, -29);
   const historyStartDate = shiftDateString(todayDate, -365);
 
-  const [todayItems, summaryRows, recentActivities, recentMeals, unlockedRows] = await Promise.all([
+  const [todayItems, summaryRows, recentActivities, recentMeals30d, unlockedRows] = await Promise.all([
     db
-      .select()
+      .select({
+        id: dailyActivities.id,
+        activityDate: dailyActivities.activityDate,
+        category: dailyActivities.category,
+        activityType: dailyActivities.activityType,
+        durationMinutes: dailyActivities.durationMinutes,
+        intensity: dailyActivities.intensity,
+        isRecovery: dailyActivities.isRecovery,
+        completedAt: dailyActivities.completedAt,
+      })
       .from(dailyActivities)
       .where(and(eq(dailyActivities.userId, userId), eq(dailyActivities.activityDate, todayDate)))
-      .orderBy(desc(dailyActivities.completedAt)),
+      .orderBy(desc(dailyActivities.completedAt))
+      .catch(() => []),
     db
-      .select()
+      .select({
+        activityDate: dailyActivitySummaries.activityDate,
+        completedCategories: dailyActivitySummaries.completedCategories,
+        completedCount: dailyActivitySummaries.completedCount,
+        totalGoals: dailyActivitySummaries.totalGoals,
+        completionPct: dailyActivitySummaries.completionPct,
+        allGoalsCompleted: dailyActivitySummaries.allGoalsCompleted,
+        qualifiesForStreak: dailyActivitySummaries.qualifiesForStreak,
+        isRecoveryDay: dailyActivitySummaries.isRecoveryDay,
+      })
       .from(dailyActivitySummaries)
       .where(
         and(
           eq(dailyActivitySummaries.userId, userId),
           gte(dailyActivitySummaries.activityDate, historyStartDate)
         )
-      ),
+      )
+      .catch(() => []),
     db
-      .select()
+      .select({
+        category: dailyActivities.category,
+        activityDate: dailyActivities.activityDate,
+      })
       .from(dailyActivities)
       .where(
         and(eq(dailyActivities.userId, userId), gte(dailyActivities.activityDate, weekStartDate))
-      ),
+      )
+      .catch(() => []),
     db
-      .select()
+      .select({
+        loggedDate: meals.loggedDate,
+        calories: meals.calories,
+        protein: meals.protein,
+        carbs: meals.carbs,
+        fat: meals.fat,
+      })
       .from(meals)
-      .where(and(eq(meals.userId, userId), gte(meals.loggedDate, weekStartDate))),
-    db.select().from(userAchievements).where(eq(userAchievements.userId, userId)),
+      .where(and(eq(meals.userId, userId), gte(meals.loggedDate, monthStartDate)))
+      .catch(() => []),
+    db
+      .select({
+        achievementCode: userAchievements.achievementCode,
+        unlockedAt: userAchievements.unlockedAt,
+      })
+      .from(userAchievements)
+      .where(eq(userAchievements.userId, userId))
+      .catch(() => []),
   ]);
 
+  const recentMeals = recentMeals30d.filter((m) => m.loggedDate >= weekStartDate);
   const todayMeals = recentMeals.filter((m) => m.loggedDate === todayDate);
   const todayCalories = todayMeals.reduce((sum, m) => sum + Math.round(m.calories), 0);
   const todayProtein = todayMeals.reduce((sum, m) => sum + Number(m.protein || 0), 0);
@@ -120,9 +281,38 @@ async function buildActivityPayload(
     fat: profile?.dailyFatTarget ?? 65,
   };
 
+  // Compute 30-day macro adherence analytics for the /activity Monthly Analytics Studio
+  const byDayTotals = new Map<string, { cal: number; p: number; c: number; f: number }>();
+  for (const m of recentMeals30d) {
+    const prev = byDayTotals.get(m.loggedDate) || { cal: 0, p: 0, c: 0, f: 0 };
+    prev.cal += Number(m.calories || 0);
+    prev.p += Number(m.protein || 0);
+    prev.c += Number(m.carbs || 0);
+    prev.f += Number(m.fat || 0);
+    byDayTotals.set(m.loggedDate, prev);
+  }
+  const loggedDaysCount = Math.max(1, byDayTotals.size);
+  let sumCalPct = 0;
+  let sumPPct = 0;
+  let sumCPct = 0;
+  let sumFPct = 0;
+  for (const d of byDayTotals.values()) {
+    sumCalPct += Math.min(100, Math.round((d.cal / Math.max(1, targets.calories)) * 100));
+    sumPPct += Math.min(100, Math.round((d.p / Math.max(1, targets.protein)) * 100));
+    sumCPct += Math.min(100, Math.round((d.c / Math.max(1, targets.carbs)) * 100));
+    sumFPct += Math.min(100, Math.round((d.f / Math.max(1, targets.fat)) * 100));
+  }
+  const monthlyNutrition = {
+    loggedDays30d: byDayTotals.size,
+    avgCaloriesPct: byDayTotals.size > 0 ? Math.round(sumCalPct / loggedDaysCount) : 0,
+    avgProteinPct: byDayTotals.size > 0 ? Math.round(sumPPct / loggedDaysCount) : 0,
+    avgCarbsPct: byDayTotals.size > 0 ? Math.round(sumCPct / loggedDaysCount) : 0,
+    avgFatPct: byDayTotals.size > 0 ? Math.round(sumFPct / loggedDaysCount) : 0,
+  };
+
   const flame = evaluateDailyFlameRings({
     completedWorkoutCategories: todayItems.map((i) => i.category),
-    consumed: { protein: todayProtein, carbs: todayCarbs, fat: todayFat },
+    consumed: { calories: todayCalories, protein: todayProtein, carbs: todayCarbs, fat: todayFat },
     targets,
   });
 
@@ -130,7 +320,7 @@ async function buildActivityPayload(
     activityDate: todayDate,
     completedCategories: flame.completedRingIds,
     completedCount: flame.completedCount,
-    totalGoals: 4,
+    totalGoals: flame.totalGoals,
     completionPct: flame.completionPct,
     allGoalsCompleted: flame.allGoalsCompleted,
     qualifiesForStreak: flame.allGoalsCompleted,
@@ -164,7 +354,8 @@ async function buildActivityPayload(
           isRecoveryDay: todaySummary.isRecoveryDay,
           updatedAt: new Date(),
         },
-      });
+      })
+      .catch(() => {});
   }
 
   const summaries = [
@@ -196,7 +387,7 @@ async function buildActivityPayload(
     weeklySportSessions,
   });
 
-  // Sync any newly earned achievements idempotently (no duplicates)
+  // Batch-insert any newly earned achievements idempotently (eliminates N+1 loop query)
   const eligible = evaluateEligibleAchievements({
     totalCompletedDays: streak.totalCompletedDays,
     longestStreak: streak.longestStreak,
@@ -205,26 +396,32 @@ async function buildActivityPayload(
   const unlockedMap = new Map(unlockedRows.map((u) => [u.achievementCode, u.unlockedAt]));
   const newlyUnlocked: string[] = [];
 
-  for (const def of eligible) {
-    if (!unlockedMap.has(def.code)) {
-      const inserted = await db
-        .insert(userAchievements)
-        .values({
-          userId,
-          achievementCode: def.code,
-          titleEn: def.titleEn,
-          titleAr: def.titleAr,
-          metadata: {
-            descriptionEn: def.descriptionEn,
-            descriptionAr: def.descriptionAr,
-          },
-        })
-        .onConflictDoNothing()
-        .returning();
-      if (inserted[0]) {
-        unlockedMap.set(def.code, inserted[0].unlockedAt);
-        newlyUnlocked.push(def.code);
-      }
+  const toInsert = eligible
+    .filter((def) => !unlockedMap.has(def.code))
+    .map((def) => ({
+      userId,
+      achievementCode: def.code,
+      titleEn: def.titleEn,
+      titleAr: def.titleAr,
+      metadata: {
+        descriptionEn: def.descriptionEn,
+        descriptionAr: def.descriptionAr,
+      },
+    }));
+
+  if (toInsert.length > 0) {
+    const inserted = await db
+      .insert(userAchievements)
+      .values(toInsert)
+      .onConflictDoNothing()
+      .returning({
+        achievementCode: userAchievements.achievementCode,
+        unlockedAt: userAchievements.unlockedAt,
+      })
+      .catch(() => []);
+    for (const row of inserted) {
+      unlockedMap.set(row.achievementCode, row.unlockedAt);
+      newlyUnlocked.push(row.achievementCode);
     }
   }
 
@@ -244,6 +441,7 @@ async function buildActivityPayload(
     todayItems,
     streak,
     monthlyCommitment,
+    monthlyNutrition,
     challenges,
     achievements,
     newlyUnlocked,
@@ -268,7 +466,17 @@ export async function GET(req: Request) {
   try {
     const data = await buildActivityPayload(user.id, rawDate);
     return NextResponse.json(data, { headers: NO_STORE });
-  } catch {
+  } catch (err) {
+    await recordAppError({
+      route: "GET /api/activities",
+      errorCode: "ACTIVITIES_LOAD_FAILED",
+      message: err instanceof Error ? err.message : String(err),
+      statusCode: 500,
+      userId: user.id,
+      userEmail: user.email,
+      userName: user.name,
+      userAgent: req.headers.get("user-agent"),
+    });
     return NextResponse.json(
       { error: "Failed to load daily activities." },
       { status: 500, headers: NO_STORE }
@@ -306,6 +514,7 @@ export async function POST(req: Request) {
   }
 
   try {
+    await ensureActivityTablesSafe();
     const [profile] = await db
       .select({ timezone: userProfiles.timezone })
       .from(userProfiles)

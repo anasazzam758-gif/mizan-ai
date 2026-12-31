@@ -9,7 +9,7 @@ export const ACTIVITY_CATEGORIES = [
 
 export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number];
 
-export const FLAME_RING_IDS = ["workout", "protein", "carbs", "fat"] as const;
+export const FLAME_RING_IDS = ["calories", "protein", "carbs", "fat", "workout"] as const;
 export type FlameRingId = (typeof FLAME_RING_IDS)[number];
 
 export interface FlameRingItem {
@@ -26,7 +26,7 @@ export interface DailyFlameProgress {
   rings: FlameRingItem[];
   completedRingIds: FlameRingId[];
   completedCount: number;
-  totalGoals: 4;
+  totalGoals: 4 | 5;
   completionPct: number;
   allGoalsCompleted: boolean;
   hasAnyWorkout: boolean;
@@ -35,9 +35,39 @@ export interface DailyFlameProgress {
   motivationAr: string;
 }
 
-export function getFlameMotivation(stage: number): { en: string; ar: string } {
-  const s = Math.min(4, Math.max(0, stage));
-  const messages: Record<number, { en: string; ar: string }> = {
+export function getFlameMotivation(stage: number, totalGoals: 4 | 5 = 5): { en: string; ar: string } {
+  const s = Math.min(totalGoals, Math.max(0, stage));
+  if (totalGoals === 5) {
+    const messages5: Record<number, { en: string; ar: string }> = {
+      0: {
+        en: "Spark the flame! Each goal adds 20% toward a blazing 100% day.",
+        ar: "أشعل الشعلة! كل هدف يضيف 20% نحو يوم خارق 100%.",
+      },
+      1: {
+        en: "Nice spark, champ! 20% locked in (1/5) — keep going!",
+        ar: "بداية قوية يا بطل! 20% (1/5) — الشعلة بدأت تضوي، يلا كفّي!",
+      },
+      2: {
+        en: "Heating up! 40% complete (2/5) — strong momentum!",
+        ar: "شغل مرتب يا بطل! 40% (2/5) — الشعلة عم تقوى!",
+      },
+      3: {
+        en: "Past halfway! 60% complete (3/5) — keep pushing!",
+        ar: "تجاوزت النص يا وحش! 60% (3/5) — كمّل ولا توقف!",
+      },
+      4: {
+        en: "Almost blazing! 80% complete (4/5) — just 1 goal left!",
+        ar: "باقي هدف واحد بس! 80% (4/5) — الشعلة على وشك التوهج الكامل!",
+      },
+      5: {
+        en: "LEGENDARY DAY! 100% (5/5) — Calories, Macros & Activity all locked in!",
+        ar: "يوم خارق 100%! (5/5) أقفلت السعرات والبروتين والكارب والدهون والنشاط — عشت يا بطل!",
+      },
+    };
+    return messages5[s];
+  }
+
+  const messages4: Record<number, { en: string; ar: string }> = {
     0: {
       en: "Complete 1 activity or log your meals to spark the flame!",
       ar: "أنجز نشاطاً واحداً أو سجّل وجباتك لإشعال اللهب اليوم!",
@@ -59,24 +89,29 @@ export function getFlameMotivation(stage: number): { en: string; ar: string } {
       ar: "عشت يا بطل! أتممت 4/4 اليوم (نشاط + بروتين + كارب + دهون) — سلسلتك شغالة!",
     },
   };
-  return messages[s];
+  return messages4[s];
 }
 
 /**
- * Evaluates the 4 daily flame goals:
- * 1) Any 1 of the 4 physical activities (sport_training, strength, cardio, daily_movement)
- * 2) Reaching daily Protein target
- * 3) Reaching daily Carbs target
- * 4) Reaching daily Fat target
+ * Evaluates daily flame goals:
+ * - When `calories` is provided (standard live mode): 5 pillars × 20% each = 100% blazing day!
+ *   (1) Calories (2) Protein (3) Carbs (4) Fat (5) Any 1 of 4 Physical Activities.
+ * - When `calories` is omitted (legacy 4-ring caller compatibility): 4 pillars × 25% each.
  */
 export function evaluateDailyFlameRings(params: {
   completedWorkoutCategories: string[];
-  consumed: { protein: number; carbs: number; fat: number };
-  targets: { protein: number; carbs: number; fat: number };
+  consumed: { calories?: number; protein: number; carbs: number; fat: number };
+  targets: { calories?: number; protein: number; carbs: number; fat: number };
 }): DailyFlameProgress {
   const uniqueWorkouts = Array.from(new Set(params.completedWorkoutCategories));
   const hasAnyWorkout = uniqueWorkouts.length >= 1;
+  const includeCalories =
+    typeof params.consumed.calories === "number" &&
+    typeof params.targets.calories === "number" &&
+    params.targets.calories > 0;
 
+  const calCons = Math.round(params.consumed.calories ?? 0);
+  const calTgt = Math.max(1, Math.round(params.targets.calories ?? 2000));
   const pCons = Math.round(params.consumed.protein * 10) / 10;
   const cCons = Math.round(params.consumed.carbs * 10) / 10;
   const fCons = Math.round(params.consumed.fat * 10) / 10;
@@ -85,6 +120,8 @@ export function evaluateDailyFlameRings(params: {
   const cTgt = Math.max(1, Math.round(params.targets.carbs));
   const fTgt = Math.max(1, Math.round(params.targets.fat));
 
+  // Calories goal completes at >= 90% of target (reasonable real-world fulfillment)
+  const caloriesDone = includeCalories && calCons >= Math.round(calTgt * 0.9);
   const proteinDone = Math.round(pCons) >= pTgt;
   const carbsDone = Math.round(cCons) >= cTgt;
   const fatDone = Math.round(fCons) >= fTgt;
@@ -92,7 +129,20 @@ export function evaluateDailyFlameRings(params: {
   const clampPct = (val: number, max: number) =>
     Math.min(100, Math.round((Math.max(0, val) / Math.max(1, max)) * 100));
 
-  const rings: FlameRingItem[] = [
+  const rings: FlameRingItem[] = [];
+  if (includeCalories) {
+    rings.push({
+      id: "calories",
+      labelEn: "Calories",
+      labelAr: "السعرات",
+      completed: caloriesDone,
+      progressTextEn: `${calCons} / ${calTgt} kcal`,
+      progressTextAr: `${calCons} / ${calTgt} سعرة`,
+      pct: clampPct(calCons, calTgt),
+    });
+  }
+
+  rings.push(
     {
       id: "workout",
       labelEn: "Daily Activity",
@@ -132,21 +182,22 @@ export function evaluateDailyFlameRings(params: {
       progressTextEn: `${Math.round(fCons)}g / ${fTgt}g`,
       progressTextAr: `${Math.round(fCons)} / ${fTgt} غ`,
       pct: clampPct(fCons, fTgt),
-    },
-  ];
+    }
+  );
 
+  const totalGoals: 4 | 5 = includeCalories ? 5 : 4;
   const completedRingIds = rings.filter((r) => r.completed).map((r) => r.id);
   const completedCount = completedRingIds.length;
-  const completionPct = Math.round((completedCount / 4) * 100);
-  const motivation = getFlameMotivation(completedCount);
+  const completionPct = Math.round((completedCount / totalGoals) * 100);
+  const motivation = getFlameMotivation(completedCount, totalGoals);
 
   return {
     rings,
     completedRingIds,
     completedCount,
-    totalGoals: 4,
+    totalGoals,
     completionPct,
-    allGoalsCompleted: completedCount >= 4,
+    allGoalsCompleted: completedCount >= totalGoals,
     hasAnyWorkout,
     completedWorkoutCategories: uniqueWorkouts,
     motivationEn: motivation.en,

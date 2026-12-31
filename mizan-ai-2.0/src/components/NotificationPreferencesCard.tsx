@@ -213,12 +213,15 @@ export function NotificationPreferencesCard({
 
       const existingSub = await activeReg.pushManager.getSubscription();
       const appServerKey = urlBase64ToUint8Array(effectiveKey);
-      const sub =
-        existingSub ??
-        (await activeReg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: appServerKey.buffer as ArrayBuffer,
-        }));
+      // Always unsubscribe stale browser subscriptions (e.g., created under an older VAPID key)
+      // so the device registers cleanly against the server's active VAPID_PUBLIC_KEY.
+      if (existingSub) {
+        await existingSub.unsubscribe().catch(() => {});
+      }
+      const sub = await activeReg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey.buffer as ArrayBuffer,
+      });
       const jsonSub = sub.toJSON();
       if (!jsonSub.endpoint || !jsonSub.keys?.p256dh || !jsonSub.keys?.auth) {
         throw new Error("Incomplete push subscription keys.");

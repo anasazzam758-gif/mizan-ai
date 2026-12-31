@@ -14,6 +14,7 @@ export interface StructuredCardData {
     | "usual_meal_recall"
     | "activity_estimate"
     | "daily_summary"
+    | "nutrition_brief"
     | "none";
   data?: Record<string, unknown>;
 }
@@ -49,6 +50,131 @@ export function NutritionCard({
   const [gramsInput, setGramsInput] = useState<string>(String(Number(card.data?.quantityGrams || 100)));
 
   if (!card || card.type === "none" || !card.data) return null;
+
+  if (card.type === "nutrition_brief") {
+    const title = String(card.data.title || (isRtl ? "بروتوكول د. ميزانك الغذائي" : "Dr. Mizanak Nutrition Brief"));
+    const badge = String(card.data.badge || (isRtl ? "🩺 إرشاد متخصص" : "🩺 Specialist Brief"));
+    const macroSplit =
+      card.data.macroSplit && typeof card.data.macroSplit === "object"
+        ? (card.data.macroSplit as {
+            calories?: number;
+            proteinGrams?: number;
+            carbsGrams?: number;
+            fatGrams?: number;
+            proteinPct?: number;
+            carbsPct?: number;
+            fatPct?: number;
+          })
+        : null;
+    const timeline = Array.isArray(card.data.timeline)
+      ? (card.data.timeline as Array<{
+          icon?: string;
+          label: string;
+          detail: string;
+          highlight?: string | null;
+        }>)
+      : [];
+    const proTip = typeof card.data.proTip === "string" && card.data.proTip.trim() ? card.data.proTip.trim() : null;
+    const quickFollowUps = Array.isArray(card.data.quickFollowUps)
+      ? (card.data.quickFollowUps as string[]).filter((s) => typeof s === "string" && s.trim().length > 0).slice(0, 3)
+      : [];
+
+    const pPct = Math.min(80, Math.max(0, Number(macroSplit?.proteinPct ?? 30)));
+    const cPct = Math.min(80, Math.max(0, Number(macroSplit?.carbsPct ?? 45)));
+    const fPct = Math.min(80, Math.max(0, Number(macroSplit?.fatPct ?? 25)));
+    const totalPct = Math.max(1, pPct + cPct + fPct);
+
+    return (
+      <div className="mt-3 rounded-2xl border border-primary-green/30 bg-gradient-to-br from-off-white via-white to-emerald-50/40 p-3.5 space-y-3 shadow-[0_4px_16px_-10px_rgba(15,61,38,0.18)]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-extrabold text-dark-green">{title}</span>
+          <span className="rounded-full bg-primary-green/10 border border-primary-green/25 px-2.5 py-0.5 text-[10.5px] font-extrabold text-primary-green">
+            {badge}
+          </span>
+        </div>
+
+        {/* Visual Macro Split Progress Bar */}
+        {macroSplit && (
+          <div className="rounded-xl border border-border-warm bg-white p-2.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold">
+              <span className="text-dark-green">
+                {isRtl ? "توزيع الطاقة والماكروز المقترح" : "Recommended Energy & Macro Split"}
+              </span>
+              {macroSplit.calories ? (
+                <span dir="ltr" className="text-accent-orange-hover font-extrabold tabular-nums">
+                  {Math.round(macroSplit.calories)} kcal
+                </span>
+              ) : null}
+            </div>
+            <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-off-white border border-border-warm" aria-hidden="true">
+              <div style={{ width: `${(pPct / totalPct) * 100}%` }} className="bg-[#0D9488]" />
+              <div style={{ width: `${(cPct / totalPct) * 100}%` }} className="bg-[#EA580C]" />
+              <div style={{ width: `${(fPct / totalPct) * 100}%` }} className="bg-[#0F3D26]" />
+            </div>
+            <div dir="ltr" className="grid grid-cols-3 gap-1.5 text-center text-[10.5px] font-extrabold tabular-nums">
+              <div className="rounded-lg bg-emerald-50/70 px-1.5 py-1 text-[#0D9488]">
+                {isRtl ? "بروتين" : "Protein"} {macroSplit.proteinGrams ? `${Math.round(macroSplit.proteinGrams)}g` : `${pPct}%`}
+              </div>
+              <div className="rounded-lg bg-orange-50/70 px-1.5 py-1 text-[#EA580C]">
+                {isRtl ? "كارب" : "Carbs"} {macroSplit.carbsGrams ? `${Math.round(macroSplit.carbsGrams)}g` : `${cPct}%`}
+              </div>
+              <div className="rounded-lg bg-off-white px-1.5 py-1 text-dark-green">
+                {isRtl ? "دهون" : "Fat"} {macroSplit.fatGrams ? `${Math.round(macroSplit.fatGrams)}g` : `${fPct}%`}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Visual Protocol / Meal Timeline */}
+        {timeline.length > 0 && (
+          <div className="space-y-1.5">
+            {timeline.slice(0, 6).map((step, idx) => (
+              <div
+                key={idx}
+                className="flex items-start justify-between gap-2 rounded-xl border border-border-warm bg-white px-3 py-2 text-xs"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-extrabold text-dark-green">
+                    {step.icon ? `${step.icon} ` : ""}
+                    {step.label}
+                  </p>
+                  <p className="text-[11px] text-dark-green/80 leading-snug">{step.detail}</p>
+                </div>
+                {step.highlight && (
+                  <span dir="ltr" className="shrink-0 rounded-lg bg-off-white border border-border-warm px-2 py-0.5 text-[10px] font-extrabold text-primary-green tabular-nums">
+                    {step.highlight}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Clinical Pro Tip */}
+        {proTip && (
+          <div className="rounded-xl border border-primary-green/25 bg-emerald-50/75 px-3 py-2 text-[11px] font-semibold text-dark-green leading-relaxed">
+            💡 {proTip}
+          </div>
+        )}
+
+        {/* 1-Tap Proactive Next-Step Follow-ups */}
+        {onQuickReply && quickFollowUps.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {quickFollowUps.map((q, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => onQuickReply(q)}
+                className="rounded-full border border-primary-green/30 bg-white px-3 py-1 text-[11px] font-bold text-dark-green hover:bg-primary-green hover:text-white transition cursor-pointer"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (card.type === "food_confirmation") {
     const rawCandidates = Array.isArray(card.data.candidates)

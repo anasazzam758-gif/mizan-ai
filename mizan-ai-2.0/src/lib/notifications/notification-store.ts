@@ -545,30 +545,94 @@ export async function evaluateAndDispatchForUser(
   }
 
   const now = options?.now ?? new Date();
-  const [profile] = await db
-    .select()
-    .from(userProfiles)
-    .where(eq(userProfiles.userId, userId))
-    .limit(1);
+  let profile:
+    | {
+        timezone?: string | null;
+        goal?: string | null;
+        primarySport?: string | null;
+        dailyCalorieTarget: number;
+        dailyProteinTarget: number;
+        dailyCarbsTarget: number;
+        dailyFatTarget: number;
+        updatedAt?: Date | null;
+      }
+    | undefined;
+
+  try {
+    const [p] = await db
+      .select({
+        timezone: userProfiles.timezone,
+        goal: userProfiles.goal,
+        primarySport: userProfiles.primarySport,
+        dailyCalorieTarget: userProfiles.dailyCalorieTarget,
+        dailyProteinTarget: userProfiles.dailyProteinTarget,
+        dailyCarbsTarget: userProfiles.dailyCarbsTarget,
+        dailyFatTarget: userProfiles.dailyFatTarget,
+        updatedAt: userProfiles.updatedAt,
+      })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, userId))
+      .limit(1);
+    profile = p;
+  } catch {
+    // Resilient fallback if Production schema lags on 0001 columns (prevents silent 0-push failures!)
+    const rows = (await neonSql`
+      SELECT goal, daily_calorie_target, daily_protein_target, daily_carbs_target, daily_fat_target, updated_at
+      FROM mizan_profiles
+      WHERE user_id = ${userId}::uuid
+      LIMIT 1
+    `.catch(() => [])) as Record<string, unknown>[];
+    if (rows[0]) {
+      profile = {
+        timezone: "Asia/Beirut",
+        goal: rows[0].goal ? String(rows[0].goal) : "maintain",
+        primarySport: "general_fitness",
+        dailyCalorieTarget: Number(rows[0].daily_calorie_target ?? 2000),
+        dailyProteinTarget: Number(rows[0].daily_protein_target ?? 130),
+        dailyCarbsTarget: Number(rows[0].daily_carbs_target ?? 220),
+        dailyFatTarget: Number(rows[0].daily_fat_target ?? 65),
+        updatedAt: rows[0].updated_at ? new Date(String(rows[0].updated_at)) : null,
+      };
+    }
+  }
 
   const tz = profile?.timezone ?? "Asia/Beirut";
   const todayDate = getLocalDateString(tz, now);
   const start14d = shiftDateString(todayDate, -13);
   const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-  const [recentMeals, recentActs, todaySummaryRows, recentNotifRows] = await Promise.all([
+  const [recentMeals, recentActs, todaySummaryRows, recentNotifRows, userNameRows] = await Promise.all([
     db
-      .select()
+      .select({
+        mealType: meals.mealType,
+        calories: meals.calories,
+        protein: meals.protein,
+        carbs: meals.carbs,
+        fat: meals.fat,
+        loggedDate: meals.loggedDate,
+        createdAt: meals.createdAt,
+      })
       .from(meals)
       .where(and(eq(meals.userId, userId), gte(meals.loggedDate, start14d)))
-      .orderBy(desc(meals.createdAt)),
+      .orderBy(desc(meals.createdAt))
+      .catch(() => []),
     db
-      .select()
+      .select({
+        activityDate: dailyActivities.activityDate,
+        category: dailyActivities.category,
+        durationMinutes: dailyActivities.durationMinutes,
+        isRecovery: dailyActivities.isRecovery,
+        completedAt: dailyActivities.completedAt,
+      })
       .from(dailyActivities)
       .where(and(eq(dailyActivities.userId, userId), gte(dailyActivities.activityDate, start14d)))
-      .orderBy(desc(dailyActivities.completedAt)),
+      .orderBy(desc(dailyActivities.completedAt))
+      .catch(() => []),
     db
-      .select()
+      .select({
+        completedCount: dailyActivitySummaries.completedCount,
+        totalGoals: dailyActivitySummaries.totalGoals,
+      })
       .from(dailyActivitySummaries)
       .where(
         and(
@@ -576,14 +640,21 @@ export async function evaluateAndDispatchForUser(
           eq(dailyActivitySummaries.activityDate, todayDate)
         )
       )
-      .limit(1),
-    neonSql`
+      .limit(1)
+      .catch(() => []),
+    (neonSql`
       SELECT id, category, dedupe_key, created_at, read_at, clicked_at, title
       FROM mizan_notifications
       WHERE user_id = ${userId}::uuid AND created_at >= ${sevenDaysAgo.toISOString()}::timestamptz
       ORDER BY created_at DESC
       LIMIT 40
-    ` as Promise<Record<string, unknown>[]>,
+    `.catch(() => [])) as Promise<Record<string, unknown>[]>,
+    db
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)
+      .catch(() => []),
   ]);
 
   const recentNotifications7d: RecentNotificationRecord[] = recentNotifRows.map((r) => ({
@@ -597,6 +668,7 @@ export async function evaluateAndDispatchForUser(
 
   const evaluation = evaluateSmartNotifications({
     userId,
+    userName: userNameRows[0]?.name ?? null,
     now,
     timezone: tz,
     preferences: prefs,
@@ -689,11 +761,16 @@ export async function evaluateAndDispatchForUser(
   };
 }
 
-export async function deliverPushForNotification(
+export async function deliverPushForNotificationDetailed(
   notification: StoredNotification,
   safePushBody: string,
   locale: NotificationLocale
-): Promise<number> {
+): Promise<{
+  sentCount: number;
+  activeSubscriptions: number;
+  lastHttpStatus: number | null;
+  lastError: string | null;
+}> {
   await ensureNotificationTables();
   const subs = (await neonSql`
     SELECT id, endpoint, p256dh, auth, failure_count
@@ -702,6 +779,9 @@ export async function deliverPushForNotification(
   `) as Record<string, unknown>[];
 
   let sent = 0;
+  let lastHttpStatus: number | null = null;
+  let lastError: string | null = null;
+
   for (const sub of subs) {
     const subId = String(sub.id);
     const outcome = await sendWebPushNotification(
@@ -721,6 +801,7 @@ export async function deliverPushForNotification(
       }
     );
 
+    lastHttpStatus = outcome.statusCode || null;
     if (outcome.ok) {
       sent++;
       await Promise.all([
@@ -739,6 +820,7 @@ export async function deliverPushForNotification(
         `,
       ]);
     } else {
+      lastError = outcome.error || `HTTP ${outcome.statusCode}`;
       const nextFailures = Number(sub.failure_count || 0) + 1;
       const shouldDeactivate = outcome.expired || nextFailures >= 5;
       await Promise.all([
@@ -764,7 +846,21 @@ export async function deliverPushForNotification(
       ]);
     }
   }
-  return sent;
+  return {
+    sentCount: sent,
+    activeSubscriptions: subs.length,
+    lastHttpStatus,
+    lastError,
+  };
+}
+
+export async function deliverPushForNotification(
+  notification: StoredNotification,
+  safePushBody: string,
+  locale: NotificationLocale
+): Promise<number> {
+  const res = await deliverPushForNotificationDetailed(notification, safePushBody, locale);
+  return res.sentCount;
 }
 
 /**
@@ -941,13 +1037,37 @@ export async function sendSystemAnnouncement(params: {
 
     if (inserted.length > 0) {
       recipientCount++;
+      const notifId = String(inserted[0].id);
       await neonSql`
         INSERT INTO mizan_notification_deliveries (
           notification_id, user_id, channel, status, http_status, attempts
         ) VALUES (
-          ${String(inserted[0].id)}::uuid, ${uid}::uuid, 'in_app', 'delivered', 200, 1
+          ${notifId}::uuid, ${uid}::uuid, 'in_app', 'delivered', 200, 1
         )
-      `;
+      `.catch(() => {});
+
+      // Also deliver live Web Push to subscribed user devices!
+      if (getVapidConfig().configured) {
+        await deliverPushForNotification(
+          {
+            id: notifId,
+            userId: uid,
+            category: "account_system",
+            priority: "high",
+            title,
+            body,
+            actionUrl: safeUrl,
+            dedupeKey,
+            reasonCode: "admin_announcement",
+            aiGenerated: false,
+            readAt: null,
+            clickedAt: null,
+            createdAt: new Date().toISOString(),
+          },
+          body,
+          isEn ? "en" : "ar"
+        ).catch(() => 0);
+      }
     }
   }
 

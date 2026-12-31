@@ -18,6 +18,17 @@ import { localizeApiError } from "@/lib/i18n/error-messages";
 
 type FoodCategoryKey = keyof PersonalizedFoodRecommendations["categories"];
 
+const HEALTH_CONDITION_OPTIONS = [
+  { id: "none", labelAr: "لا توجد حالة صحية", labelEn: "None" },
+  { id: "diabetes", labelAr: "السكري / مقاومة الأنسولين", labelEn: "Diabetes / Blood Sugar" },
+  { id: "hypertension", labelAr: "ارتفاع ضغط الدم", labelEn: "Hypertension (High BP)" },
+  { id: "celiac_gluten", labelAr: "السيلياك / حساسية الغلوتين", labelEn: "Celiac / Gluten Free" },
+  { id: "kidney", labelAr: "حالة في الكلى", labelEn: "Kidney Condition" },
+  { id: "cholesterol", labelAr: "ارتفاع الكوليسترول", labelEn: "High Cholesterol" },
+  { id: "lactose_allergy", labelAr: "حساسية لاكتوز / طعام", labelEn: "Lactose / Food Allergy" },
+  { id: "pregnancy", labelAr: "حمل / رضاعة", labelEn: "Pregnancy / Breastfeeding" },
+] as const;
+
 const TIMEZONE_OPTIONS = [
   { value: "Asia/Beirut", labelEn: "Beirut (Asia/Beirut)", labelAr: "بيروت (Asia/Beirut)" },
   { value: "Asia/Jerusalem", labelEn: "Jerusalem / Palestine", labelAr: "القدس / فلسطين (Asia/Jerusalem)" },
@@ -66,6 +77,8 @@ export default function ProfilePage() {
   const [exerciseFrequency, setExerciseFrequency] = useState("3");
   const [sleepHours, setSleepHours] = useState("7.5");
   const [timezone, setTimezone] = useState("Asia/Beirut");
+  const [healthConditions, setHealthConditions] = useState<string[]>([]);
+  const [dietaryNotes, setDietaryNotes] = useState("");
 
   const [recs, setRecs] = useState<PersonalizedFoodRecommendations | null>(null);
   const [recsLoading, setRecsLoading] = useState(false);
@@ -106,6 +119,20 @@ export default function ProfilePage() {
           if (typeof p.exerciseFrequency === "number") setExerciseFrequency(String(p.exerciseFrequency));
           if (p.sleepHours) setSleepHours(String(p.sleepHours));
           if (p.timezone) setTimezone(p.timezone);
+          if (typeof p.dietaryPreferences === "string" && p.dietaryPreferences.trim()) {
+            const rawPref = p.dietaryPreferences.trim();
+            const match = rawPref.match(/^health:\[([^\]]*)\](?:\s*\|\s*(.*))?$/);
+            if (match) {
+              const ids = match[1]
+                .split(",")
+                .map((s: string) => s.trim())
+                .filter(Boolean);
+              setHealthConditions(ids);
+              setDietaryNotes(match[2]?.trim() || "");
+            } else {
+              setDietaryNotes(rawPref);
+            }
+          }
         }
       })
       .catch(() => setErrorMsg(isRtl ? "تعذر تحميل الملف." : "Failed to load profile."))
@@ -157,6 +184,16 @@ export default function ProfilePage() {
   }, [age, sex, heightCm, weightKg, activityLevel, goal, primarySport, trainingIntensity, exerciseFrequency]);
 
   const liveTargets = goalComparison.adjusted;
+
+  function toggleHealthCondition(id: string) {
+    if (id === "none") {
+      setHealthConditions([]);
+      return;
+    }
+    setHealthConditions((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
 
   function toggleSecondarySport(id: SportId) {
     if (id === primarySport) return;
@@ -233,6 +270,10 @@ export default function ProfilePage() {
           exerciseFrequency: Number.isFinite(parsedFreq) ? Math.min(14, Math.max(0, Math.round(parsedFreq))) : 0,
           sleepHours: parsedSleep,
           timezone,
+          dietaryPreferences:
+            healthConditions.length > 0 || dietaryNotes.trim()
+              ? `health:[${healthConditions.join(",")}]${dietaryNotes.trim() ? ` | ${dietaryNotes.trim()}` : ""}`.slice(0, 300)
+              : null,
           customCalorieTarget: null,
         }),
       });
@@ -301,8 +342,17 @@ export default function ProfilePage() {
 
   if (loading) {
     return (
-      <div role="status" className="p-10 text-center text-sm text-dark-green">
-        {isRtl ? "جاري تحميل ملفك..." : "Loading your profile..."}
+      <div className="min-h-screen bg-off-white" aria-busy="true" aria-label="Loading profile">
+        <div className="border-b border-border-warm bg-white px-4 py-3.5">
+          <div className="mx-auto flex max-w-4xl items-center justify-between">
+            <div className="h-7 w-44 rounded-xl bg-border-warm/60 animate-pulse" />
+            <div className="h-6 w-28 rounded-lg bg-border-warm/60 animate-pulse" />
+          </div>
+        </div>
+        <div className="mx-auto max-w-4xl px-4 py-8 space-y-6">
+          <div className="h-56 rounded-3xl border border-border-warm bg-white animate-pulse" />
+          <div className="h-80 rounded-3xl border border-border-warm bg-white animate-pulse" />
+        </div>
       </div>
     );
   }
@@ -402,6 +452,49 @@ export default function ProfilePage() {
             <p className="text-xs text-dark-green/85 leading-relaxed">
               {isRtl ? goalComparison.explanationAr : goalComparison.explanationEn}
             </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+              {[
+                {
+                  label: isRtl ? "فرق السعرات" : "Calories Δ",
+                  delta: goalComparison.calorieDelta,
+                  unit: "kcal",
+                },
+                {
+                  label: isRtl ? "فرق البروتين" : "Protein Δ",
+                  delta: goalComparison.proteinDelta,
+                  unit: "g",
+                },
+                {
+                  label: isRtl ? "فرق الكارب" : "Carbs Δ",
+                  delta: goalComparison.carbsDelta,
+                  unit: "g",
+                },
+                {
+                  label: isRtl ? "فرق الدهون" : "Fat Δ",
+                  delta: goalComparison.fatDelta,
+                  unit: "g",
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="rounded-xl border border-border-warm bg-white px-2.5 py-2 text-center"
+                >
+                  <p className="text-[10px] font-bold text-dark-green/75">{item.label}</p>
+                  <p
+                    dir="ltr"
+                    className={`mt-0.5 text-xs font-extrabold tabular-nums ${
+                      item.delta > 0
+                        ? "text-primary-green"
+                        : item.delta < 0
+                        ? "text-accent-orange-hover"
+                        : "text-dark-green/80"
+                    }`}
+                  >
+                    {item.delta > 0 ? `+${item.delta}` : item.delta} {item.unit}
+                  </p>
+                </div>
+              ))}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
               <div className="rounded-xl border border-border-warm bg-white px-3 py-2">
                 <p className="font-bold text-dark-green/75 mb-1">
@@ -597,6 +690,58 @@ export default function ProfilePage() {
                   {liveTargets.dailyCarbsTarget}g · F {liveTargets.dailyFatTarget}g
                 </span>
               </div>
+            </div>
+          </div>
+
+          {/* Health Conditions & Allergies Section (Medically-Aware Nutrition Adaptation) */}
+          <div className="border-t border-border-warm pt-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4 text-accent-orange" aria-hidden="true" />
+              <h2 className="text-sm font-extrabold text-dark-green">
+                {isRtl ? "الحالة الصحية والأمراض المزمنة (اختياري)" : "Health Conditions & Allergies (Optional)"}
+              </h2>
+            </div>
+            <p className="text-xs text-dark-green/75">
+              {isRtl
+                ? "أخبرنا إذا كان لديك أي مرض مزمن أو حساسية طعام حتى يضبط لك ميزانك النظام الغذائي والبدائل بأمان."
+                : "Let us know if you have any medical condition or food allergy so Mizanak safely adapts your meal plans."}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {HEALTH_CONDITION_OPTIONS.map((opt) => {
+                const selected =
+                  opt.id === "none"
+                    ? healthConditions.length === 0
+                    : healthConditions.includes(opt.id);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => toggleHealthCondition(opt.id)}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                      selected
+                        ? "border-primary-green bg-primary-green text-white shadow-xs"
+                        : "border-border-warm bg-off-white text-dark-green hover:bg-white"
+                    }`}
+                  >
+                    {isRtl ? opt.labelAr : opt.labelEn}
+                  </button>
+                );
+              })}
+            </div>
+            <div>
+              <label htmlFor="profile-diet-notes" className="block text-xs font-bold mb-1">
+                {isRtl ? "ملاحظات صحية أو حساسيات إضافية (اختياري)" : "Additional health or allergy notes (optional)"}
+              </label>
+              <input
+                id="profile-diet-notes"
+                type="text"
+                maxLength={180}
+                placeholder={isRtl ? "مثلاً: حساسية مكسرات، نباتي، ميزانية اقتصادية..." : "e.g., peanut allergy, vegetarian, budget-friendly..."}
+                value={dietaryNotes}
+                onChange={(e) => setDietaryNotes(e.target.value)}
+                className="w-full rounded-xl border border-border-warm bg-off-white px-3 py-2 text-xs text-dark-green"
+              />
             </div>
           </div>
 

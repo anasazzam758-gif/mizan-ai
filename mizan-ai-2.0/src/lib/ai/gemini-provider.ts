@@ -33,6 +33,14 @@ const FALLBACK_MODELS = [
 const TOTAL_GEMINI_BUDGET_MS = 20_000;
 const PER_MODEL_TIMEOUT_MS = 9_000;
 
+function sleepWithJitter(attemptIndex: number, remainingBudgetMs: number): Promise<void> {
+  const baseMs = Math.min(900, 160 * Math.pow(2, attemptIndex));
+  const jitterMs = Math.floor(Math.random() * 140);
+  const waitMs = Math.min(baseMs + jitterMs, Math.max(0, remainingBudgetMs - 1600));
+  if (waitMs <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, waitMs));
+}
+
 export async function callGemini(params: {
   systemInstruction: string;
   history: GeminiMessage[];
@@ -67,7 +75,8 @@ export async function callGemini(params: {
   let sawTimeout = false;
   const deadline = Date.now() + TOTAL_GEMINI_BUDGET_MS;
 
-  for (const model of modelsToTry) {
+  for (let idx = 0; idx < modelsToTry.length; idx++) {
+    const model = modelsToTry[idx];
     const remainingBudget = deadline - Date.now();
     if (remainingBudget < 1500) {
       sawTimeout = true;
@@ -92,8 +101,8 @@ export async function callGemini(params: {
           systemInstruction: { parts: [{ text: params.systemInstruction }] },
           contents,
           generationConfig: {
-            temperature: 0.35,
-            maxOutputTokens: 1200,
+            temperature: 0.4,
+            maxOutputTokens: 2200,
             responseMimeType: "application/json",
           },
         }),
@@ -118,6 +127,7 @@ export async function callGemini(params: {
 
       if (!res.ok) {
         logEvent("error", "gemini_upstream_error", { requestId: params.requestId, model, status: res.status });
+        await sleepWithJitter(idx, deadline - Date.now());
         continue;
       }
 
@@ -134,7 +144,7 @@ export async function callGemini(params: {
         requestId: params.requestId,
         model,
       });
-      // Continue trying fallback models instead of failing immediately on single-model timeout
+      await sleepWithJitter(idx, deadline - Date.now());
       continue;
     }
   }

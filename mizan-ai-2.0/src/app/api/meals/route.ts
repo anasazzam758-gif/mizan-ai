@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
 import { meals, userProfiles } from "@/db/schema";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, lt } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth/session";
 import { verifySameOrigin } from "@/lib/security/csrf";
 import { checkRateLimitDistributed } from "@/lib/security/rate-limit";
@@ -53,13 +53,45 @@ export async function GET(req: Request) {
       date = getLocalDateString(profile?.timezone);
     }
 
-    const list = await db
-      .select()
-      .from(meals)
-      .where(and(eq(meals.userId, user.id), eq(meals.loggedDate, date)))
-      .orderBy(desc(meals.createdAt));
+    const rawLimit = Number(url.searchParams.get("limit") ?? 50);
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 50;
+    const cursorRaw = url.searchParams.get("cursor");
+    const cursorDate = cursorRaw ? new Date(cursorRaw) : null;
+    const hasValidCursor = cursorDate !== null && Number.isFinite(cursorDate.getTime());
 
-    return NextResponse.json({ meals: list }, { headers: NO_STORE });
+    const whereClause = hasValidCursor
+      ? and(eq(meals.userId, user.id), eq(meals.loggedDate, date), lt(meals.createdAt, cursorDate!))
+      : and(eq(meals.userId, user.id), eq(meals.loggedDate, date));
+
+    // Lean projection + cursor-based pagination (no SELECT *)
+    const rows = await db
+      .select({
+        id: meals.id,
+        name: meals.name,
+        mealType: meals.mealType,
+        quantityGrams: meals.quantityGrams,
+        calories: meals.calories,
+        protein: meals.protein,
+        carbs: meals.carbs,
+        fat: meals.fat,
+        fiber: meals.fiber,
+        source: meals.source,
+        loggedDate: meals.loggedDate,
+        createdAt: meals.createdAt,
+      })
+      .from(meals)
+      .where(whereClause)
+      .orderBy(desc(meals.createdAt))
+      .limit(limit + 1);
+
+    const hasMore = rows.length > limit;
+    const list = hasMore ? rows.slice(0, limit) : rows;
+    const nextCursor =
+      hasMore && list[list.length - 1]?.createdAt
+        ? list[list.length - 1].createdAt.toISOString()
+        : null;
+
+    return NextResponse.json({ meals: list, nextCursor }, { headers: NO_STORE });
   } catch {
     return NextResponse.json({ error: "Failed to load meals." }, { status: 500, headers: NO_STORE });
   }

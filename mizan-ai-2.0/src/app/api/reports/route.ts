@@ -9,6 +9,7 @@ import {
   REPORT_SEVERITIES,
   SUBMISSION_TYPES,
 } from "@/lib/monitoring/user-reports";
+import { notifyAdminsOnUserReport } from "@/lib/monitoring/admin-alerts";
 import { recordAppError } from "@/lib/monitoring/error-tracker";
 
 const NO_STORE = { "Cache-Control": "no-store, private" };
@@ -102,6 +103,11 @@ export async function POST(req: Request) {
       ipAddress: ip,
       userAgent: req.headers.get("user-agent"),
     });
+
+    if (!duplicate) {
+      // Non-blocking real-time Admin Bell + Phone Web Push + Optional Resend Email alert
+      void notifyAdminsOnUserReport(report).catch(() => {});
+    }
 
     return NextResponse.json(
       {

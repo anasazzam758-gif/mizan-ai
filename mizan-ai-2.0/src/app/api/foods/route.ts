@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { listFoodsWithMeta } from "@/lib/nutrition/food-engine";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
@@ -25,5 +26,22 @@ export async function GET(req: Request) {
   const offset = Number.isFinite(parsedOffset) ? Math.max(0, Math.floor(parsedOffset)) : 0;
 
   const { foods, isSuggestion, matchConfidence } = await listFoodsWithMeta(q, limit, offset);
-  return NextResponse.json({ foods, isSuggestion, matchConfidence }, { headers: PUBLIC_CACHE_HEADERS });
+  const body = JSON.stringify({ foods, isSuggestion, matchConfidence });
+  const etag = `W/"${createHash("sha1").update(body).digest("hex").slice(0, 16)}"`;
+
+  if (req.headers.get("if-none-match") === etag) {
+    return new NextResponse(null, {
+      status: 304,
+      headers: { ...PUBLIC_CACHE_HEADERS, ETag: etag },
+    });
+  }
+
+  return new NextResponse(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...PUBLIC_CACHE_HEADERS,
+      ETag: etag,
+    },
+  });
 }

@@ -48,6 +48,7 @@ export async function recomputeDailyFlameSummary(
 
   const profile = profileRows[0];
   const targets = {
+    calories: profile?.dailyCalorieTarget ?? 2000,
     protein: profile?.dailyProteinTarget ?? 130,
     carbs: profile?.dailyCarbsTarget ?? 220,
     fat: profile?.dailyFatTarget ?? 65,
@@ -55,11 +56,12 @@ export async function recomputeDailyFlameSummary(
 
   const consumed = mealRows.reduce(
     (acc, m) => ({
+      calories: acc.calories + Math.round(Number(m.calories || 0)),
       protein: acc.protein + Number(m.protein || 0),
       carbs: acc.carbs + Number(m.carbs || 0),
       fat: acc.fat + Number(m.fat || 0),
     }),
-    { protein: 0, carbs: 0, fat: 0 }
+    { calories: 0, protein: 0, carbs: 0, fat: 0 }
   );
 
   const flame = evaluateDailyFlameRings({
@@ -78,7 +80,7 @@ export async function recomputeDailyFlameSummary(
       activityDate,
       completedCategories: flame.completedRingIds,
       completedCount: flame.completedCount,
-      totalGoals: 4,
+      totalGoals: flame.totalGoals,
       completionPct: flame.completionPct,
       allGoalsCompleted: flame.allGoalsCompleted,
       qualifiesForStreak: flame.allGoalsCompleted,
@@ -90,7 +92,7 @@ export async function recomputeDailyFlameSummary(
       set: {
         completedCategories: flame.completedRingIds,
         completedCount: flame.completedCount,
-        totalGoals: 4,
+        totalGoals: flame.totalGoals,
         completionPct: flame.completionPct,
         allGoalsCompleted: flame.allGoalsCompleted,
         qualifiesForStreak: flame.allGoalsCompleted,

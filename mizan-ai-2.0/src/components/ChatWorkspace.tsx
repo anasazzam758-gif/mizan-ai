@@ -7,12 +7,17 @@ import { useLocale } from "@/lib/i18n/LocaleContext";
 import { ChatSidebar, type ConversationItem } from "./ChatSidebar";
 import { NutritionPanel, type DashboardData } from "./NutritionPanel";
 import { NutritionCard, type StructuredCardData } from "./NutritionCards";
+import { ChatMessageRenderer } from "./ChatMessageRenderer";
 import { ReportIssueModal } from "./ReportIssueModal";
 import { NotificationBell } from "./NotificationBell";
 import { PushOptInBanner } from "./PushOptInBanner";
 import { MizanLogo } from "./MizanLogo";
 import { localizeApiError } from "@/lib/i18n/error-messages";
 import { mergeSpeechResults, mergeSpeechText } from "@/lib/voice/speech-merge";
+import {
+  getProactiveChatCheckIn,
+  type ProactiveCheckInState,
+} from "@/lib/notifications/notification-engine";
 import type { ReportCategory, SubmissionType } from "@/lib/monitoring/user-reports";
 import type { ActivityGoalConfig } from "@/lib/nutrition/sports-engine";
 import { getFlameMotivation } from "@/lib/activity/activity-engine";
@@ -37,6 +42,45 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   structuredCard?: StructuredCardData | null;
+  streamReveal?: boolean;
+}
+
+function StreamingMessageText({
+  content,
+  animate,
+}: {
+  content: string;
+  animate: boolean;
+}) {
+  const [shown, setShown] = useState(animate ? "" : content);
+
+  useEffect(() => {
+    if (!animate) {
+      setShown(content);
+      return;
+    }
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || content.length <= 24) {
+      setShown(content);
+      return;
+    }
+    let idx = 0;
+    let rafId = 0;
+    const stepSize = Math.max(4, Math.ceil(content.length / 36));
+    const tick = () => {
+      idx = Math.min(content.length, idx + stepSize);
+      setShown(content.slice(0, idx));
+      if (idx < content.length) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [content, animate]);
+
+  return <ChatMessageRenderer content={shown} />;
 }
 
 const EMPTY_DASHBOARD: DashboardData = {
@@ -91,6 +135,24 @@ export function ChatWorkspace() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyActivityCategory, setBusyActivityCategory] = useState<string | null>(null);
+  const [mountedClientNow, setMountedClientNow] = useState<Date | null>(null);
+
+  useEffect(() => {
+    setMountedClientNow(new Date());
+  }, []);
+
+  const proactiveCheckIn: ProactiveCheckInState | null = mountedClientNow
+    ? getProactiveChatCheckIn({
+        userName: user?.name ?? null,
+        timezone: dashboard.profileMeta?.timezone ?? "Asia/Beirut",
+        now: mountedClientNow,
+        todayMealsCount: dashboard.meals.length,
+        latestMealCreatedAt: dashboard.meals[0]?.createdAt ?? null,
+        remainingCalories:
+          dashboard.remaining?.calories ??
+          Math.max(0, dashboard.targets.calories - dashboard.consumed.calories),
+      })
+    : null;
 
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -114,33 +176,39 @@ export function ChatWorkspace() {
     setBusyActivityCategory(goal.category);
     setActionError(null);
 
-    // 0ms Instant Optimistic UI update in right panel!
+    // 0ms Instant Optimistic UI update in right panel (works even if dashboard.activity was null!)
     const prevDashboard = dashboard;
-    if (dashboard.activity) {
-      const nextWorkouts = new Set(dashboard.activity.completedWorkoutCategories ?? []);
-      if (currentlyCompleted) nextWorkouts.delete(goal.category);
-      else nextWorkouts.add(goal.category);
-      const workoutsArr = Array.from(nextWorkouts);
-      const hasWorkout = workoutsArr.length > 0;
-      const otherCats = (dashboard.activity.completedCategories ?? []).filter((c) => c !== "workout");
-      const nextCompletedCats = hasWorkout ? ["workout", ...otherCats] : otherCats;
-      const nextCount = Math.min(4, nextCompletedCats.length);
-      const nextPct = Math.round((nextCount / 4) * 100);
-      const mot = getFlameMotivation(nextCount);
-      setDashboard({
-        ...dashboard,
-        activity: {
-          ...dashboard.activity,
-          completedCount: nextCount,
-          completionPct: nextPct,
-          allGoalsCompleted: nextCount === 4,
-          completedCategories: nextCompletedCats,
-          completedWorkoutCategories: workoutsArr,
-          motivationEn: mot.en,
-          motivationAr: mot.ar,
-        },
-      });
-    }
+    const baseDate = prevDashboard.activity?.date || prevDashboard.date || new Date().toISOString().slice(0, 10);
+    const nextWorkouts = new Set(dashboard.activity?.completedWorkoutCategories ?? []);
+    if (currentlyCompleted) nextWorkouts.delete(goal.category);
+    else nextWorkouts.add(goal.category);
+    const workoutsArr = Array.from(nextWorkouts);
+    const hasWorkout = workoutsArr.length > 0;
+    const totalGoals = 5 as const;
+    const otherCats = (dashboard.activity?.completedCategories ?? []).filter((c) => c !== "workout");
+    const nextCompletedCats = hasWorkout ? ["workout", ...otherCats] : otherCats;
+    const nextCount = Math.min(totalGoals, nextCompletedCats.length);
+    const nextPct = Math.round((nextCount / totalGoals) * 100);
+    const mot = getFlameMotivation(nextCount, totalGoals);
+    setDashboard({
+      ...dashboard,
+      activity: {
+        date: baseDate,
+        currentStreak: dashboard.activity?.currentStreak ?? 0,
+        longestStreak: dashboard.activity?.longestStreak ?? 0,
+        goals: dashboard.activity?.goals ?? [],
+        rings: dashboard.activity?.rings ?? [],
+        ...(dashboard.activity ?? {}),
+        totalGoals,
+        completedCount: nextCount,
+        completionPct: nextPct,
+        allGoalsCompleted: nextCount >= totalGoals,
+        completedCategories: nextCompletedCats,
+        completedWorkoutCategories: workoutsArr,
+        motivationEn: mot.en,
+        motivationAr: mot.ar,
+      },
+    });
 
     try {
       const date = prevDashboard.activity?.date || prevDashboard.date || new Date().toISOString().slice(0, 10);
@@ -301,10 +369,37 @@ export function ChatWorkspace() {
   }
 
   async function handleDeleteMeal(id: string) {
+    // 0ms Optimistic UI removal with automatic rollback if server fails
+    const prevDashboard = dashboard;
+    const removed = dashboard.meals.find((m) => m.id === id);
+    if (removed) {
+      const nextMeals = dashboard.meals.filter((m) => m.id !== id);
+      const nextCal = Math.max(0, Math.round(dashboard.consumed.calories - removed.calories));
+      const nextP = Math.max(0, Math.round((dashboard.consumed.protein - removed.protein) * 10) / 10);
+      const nextC = Math.max(0, Math.round((dashboard.consumed.carbs - removed.carbs) * 10) / 10);
+      const nextF = Math.max(0, Math.round((dashboard.consumed.fat - removed.fat) * 10) / 10);
+      setDashboard({
+        ...dashboard,
+        meals: nextMeals,
+        consumed: { calories: nextCal, protein: nextP, carbs: nextC, fat: nextF },
+        remaining: {
+          calories: Math.max(0, dashboard.targets.calories - nextCal),
+          protein: Math.max(0, Math.round((dashboard.targets.protein - nextP) * 10) / 10),
+          carbs: Math.max(0, Math.round((dashboard.targets.carbs - nextC) * 10) / 10),
+          fat: Math.max(0, Math.round((dashboard.targets.fat - nextF) * 10) / 10),
+        },
+      });
+    }
     try {
       const res = await fetch(`/api/meals/${id}`, { method: "DELETE" });
-      if (res.ok) refreshDashboard();
+      if (res.ok) {
+        refreshDashboard();
+      } else {
+        setDashboard(prevDashboard);
+        setActionError(isRtl ? "تعذر حذف الوجبة." : "Failed to delete meal.");
+      }
     } catch {
+      setDashboard(prevDashboard);
       setActionError(isRtl ? "تعذر حذف الوجبة." : "Failed to delete meal.");
     }
   }
@@ -657,7 +752,7 @@ export function ChatWorkspace() {
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== tempId),
         { ...data.userMessage, clientKey: tempId },
-        data.assistantMessage,
+        { ...data.assistantMessage, streamReveal: true },
       ]);
     } catch {
       setMessages((prev) => [
@@ -734,10 +829,10 @@ export function ChatWorkspace() {
         </div>
       )}
 
-      {/* Mobile Left Drawer */}
+      {/* Mobile Left Drawer (< 50% screen width on phones) */}
       {mobileLeft && (
         <div className="fixed inset-0 z-50 flex md:hidden bg-black/30 transition-opacity duration-200">
-          <div className="w-72 h-full bg-off-white shadow-xl mizan-surface-enter">
+          <div className="w-[46vw] min-w-[168px] max-w-[200px] h-full bg-off-white shadow-xl mizan-surface-enter">
             <ChatSidebar
               isRtl={isRtl}
               toggleLocale={toggleLocale}
@@ -901,21 +996,64 @@ export function ChatWorkspace() {
               >
                 <div className="mx-auto flex justify-center">
                   <MizanLogo
-                    size={54}
-                    className="shadow-md rounded-2xl ring-1 ring-primary-green/10 transition-transform duration-300 hover:scale-[1.03]"
+                    size={62}
+                    className="drop-shadow-sm transition-transform duration-300 hover:scale-[1.04]"
                   />
                 </div>
                 <div className="space-y-2">
                   <h1 className="text-2xl sm:text-3xl font-extrabold text-dark-green tracking-tight">
-                    {isRtl
+                    {proactiveCheckIn
+                      ? isRtl
+                        ? proactiveCheckIn.headlineAr
+                        : proactiveCheckIn.headlineEn
+                      : isRtl
                       ? `أهلاً بك في ميزانك${user ? ` يا ${user.name}` : ""}!`
                       : `Welcome to Mizanak${user ? `, ${user.name}` : ""}!`}
                   </h1>
                   <p className="mx-auto max-w-lg text-sm text-dark-green/80 leading-relaxed">
-                    {isRtl
+                    {proactiveCheckIn
+                      ? isRtl
+                        ? proactiveCheckIn.subtitleAr
+                        : proactiveCheckIn.subtitleEn
+                      : isRtl
                       ? "أنا مساعدك الغذائي الذكي. اسألني عن أي طعام، سجّل وجباتك بسهولة، أو احسب احتياجك اليومي بدقة."
                       : "I'm your intelligent nutrition coach. Ask about any food, log meals with one click, or build your personalized daily plan."}
                   </p>
+                  {proactiveCheckIn && proactiveCheckIn.mode !== "daytime_default" && (
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          sendMessage(
+                            isRtl
+                              ? proactiveCheckIn.primaryAction.promptAr
+                              : proactiveCheckIn.primaryAction.promptEn
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full bg-primary-green px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-dark-green transition cursor-pointer"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        {isRtl
+                          ? proactiveCheckIn.primaryAction.labelAr
+                          : proactiveCheckIn.primaryAction.labelEn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          sendMessage(
+                            isRtl
+                              ? proactiveCheckIn.secondaryAction.promptAr
+                              : proactiveCheckIn.secondaryAction.promptEn
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border-warm bg-white/95 px-3.5 py-1.5 text-xs font-bold text-dark-green hover:border-primary-green/50 transition cursor-pointer"
+                      >
+                        {isRtl
+                          ? proactiveCheckIn.secondaryAction.labelAr
+                          : proactiveCheckIn.secondaryAction.labelEn}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Floating Cloud Prompt Streams (Desktop: 2 horizontal opposite tracks; Mobile: vertical drift) */}
@@ -1020,7 +1158,14 @@ export function ChatWorkspace() {
                           : "border border-border-warm/90 bg-white/95 text-dark-green shadow-[0_2px_10px_-4px_rgba(15,61,38,0.08)]"
                       }`}
                     >
-                      <p className="whitespace-pre-wrap">{m.content}</p>
+                      {m.role === "user" ? (
+                        <ChatMessageRenderer content={m.content} isUser />
+                      ) : (
+                        <StreamingMessageText
+                          content={m.content}
+                          animate={Boolean(m.streamReveal)}
+                        />
+                      )}
 
                       {m.role === "assistant" && m.structuredCard && (
                         <NutritionCard
@@ -1326,22 +1471,25 @@ export function ChatWorkspace() {
             onDeleteMeal={handleDeleteMeal}
             onEditMeal={handleEditMeal}
             onToggleActivity={handleToggleActivity}
+            onRequireAuth={() => setShowAuthGate(true)}
             busyActivityCategory={busyActivityCategory}
           />
         </div>
       )}
 
-      {/* Mobile Right Drawer */}
+      {/* Mobile Right Drawer (< 50% screen width on phones) */}
       {mobileRight && (
         <div className="fixed inset-0 z-50 flex justify-end lg:hidden bg-black/30 transition-opacity duration-200">
           <div className="flex-1" onClick={() => setMobileRight(false)} />
-          <div className="w-72 h-full bg-off-white shadow-xl mizan-surface-enter">
+          <div className="w-[47vw] min-w-[172px] max-w-[206px] h-full bg-off-white shadow-xl mizan-surface-enter">
             <NutritionPanel
               data={dashboard}
               isRtl={isRtl}
+              isAuthenticated={Boolean(user)}
               onDeleteMeal={handleDeleteMeal}
               onEditMeal={handleEditMeal}
               onToggleActivity={handleToggleActivity}
+              onRequireAuth={() => setShowAuthGate(true)}
               busyActivityCategory={busyActivityCategory}
               onCloseMobile={() => setMobileRight(false)}
             />

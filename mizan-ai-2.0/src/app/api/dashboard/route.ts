@@ -201,7 +201,7 @@ export async function GET(req: Request) {
         activityDate: effectiveDate,
         completedCategories: flame.completedRingIds,
         completedCount: flame.completedCount,
-        totalGoals: 4,
+        totalGoals: flame.totalGoals,
         completionPct: flame.completionPct,
         allGoalsCompleted: flame.allGoalsCompleted,
         qualifiesForStreak: flame.allGoalsCompleted,
@@ -251,7 +251,7 @@ export async function GET(req: Request) {
         activity: {
           date: effectiveDate,
           completedCount: flame.completedCount,
-          totalGoals: 4,
+          totalGoals: flame.totalGoals,
           completionPct: flame.completionPct,
           allGoalsCompleted: flame.allGoalsCompleted,
           currentStreak: streak.currentStreak,

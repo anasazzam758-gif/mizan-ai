@@ -450,6 +450,8 @@ export async function POST(req: Request) {
     const aiOut = await runNutritionOrchestrator({
       userMessage: message,
       locale,
+      userName: user?.name ?? null,
+      timezone: profile?.timezone ?? "Asia/Beirut",
       history: prevMessages.map((m) => ({
         role: m.role === "user" ? "user" : "model",
         parts: [{ text: m.content }],

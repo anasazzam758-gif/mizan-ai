@@ -59,6 +59,8 @@ function getWorkoutIcon(category: ActivityCategory) {
 
 function getRingIcon(id: FlameRingItem["id"]) {
   switch (id) {
+    case "calories":
+      return Flame;
     case "workout":
       return Trophy;
     case "protein":

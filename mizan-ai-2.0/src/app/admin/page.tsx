@@ -90,7 +90,27 @@ export default function AdminPage() {
   const [annTitleEn, setAnnTitleEn] = useState("");
   const [annBodyEn, setAnnBodyEn] = useState("");
   const [annMsg, setAnnMsg] = useState<string | null>(null);
-  const [activePanel, setActivePanel] = useState<"feedback" | "errors" | "notifications">("feedback");
+  const [activePanel, setActivePanel] = useState<"users" | "feedback" | "errors" | "notifications">("users");
+  const [usersActivity, setUsersActivity] = useState<
+    Array<{
+      id: string;
+      name: string;
+      role: string;
+      createdAt: string;
+      lastActiveAt: string | null;
+      conversationsCount: number;
+      messagesCount: number;
+      mealsCount: number;
+      activitiesCount: number;
+      reportsCount: number;
+      activeDays30d: number;
+      estimatedMinutes: number;
+      pushEnabled: boolean;
+      featuresUsed: string[];
+    }>
+  >([]);
+  const [pushActionMsg, setPushActionMsg] = useState<string | null>(null);
+  const [pushActionBusy, setPushActionBusy] = useState(false);
   const [errorDays, setErrorDays] = useState<number>(7);
   const [err, setErr] = useState<string | null>(null);
   const [foodMsg, setFoodMsg] = useState<string | null>(null);
@@ -127,12 +147,13 @@ export default function AdminPage() {
       const overview = await r.json();
       setData(overview);
 
-      const [fRes, eRes, fbRes, incRes, nRes] = await Promise.all([
+      const [fRes, eRes, fbRes, incRes, nRes, uActRes] = await Promise.all([
         fetch("/api/admin/foods"),
         fetch(`/api/admin/errors?days=${errorDays}&limit=100`),
         fetch(`/api/admin/reports?type=feedback_and_contact&days=${Math.max(30, errorDays)}&limit=150`),
         fetch(`/api/admin/reports?type=error_report&days=${Math.max(30, errorDays)}&limit=150`),
         fetch(`/api/admin/notifications?days=${errorDays}`),
+        fetch("/api/admin/users-activity"),
       ]);
       if (fRes.ok) {
         const fData = await fRes.json();
@@ -152,6 +173,10 @@ export default function AdminPage() {
       }
       if (nRes.ok) {
         setNotifStats(await nRes.json());
+      }
+      if (uActRes.ok) {
+        const uActData = await uActRes.json();
+        setUsersActivity(uActData.users || []);
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Access Denied");
@@ -317,12 +342,25 @@ export default function AdminPage() {
               </div>
             </div>
 
-            {/* Separated Navigation Between Feedback & Contact vs Technical Error Incidents */}
+            {/* Separated Navigation Between User Activity, Feedback & Contact, Technical Errors, and Notifications */}
             <div
               role="tablist"
               aria-label="Admin Support & Incident Management Sections"
               className="flex flex-wrap items-center gap-2 border-b border-border-warm pb-3"
             >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activePanel === "users"}
+                onClick={() => setActivePanel("users")}
+                className={`rounded-xl px-4 py-2 text-xs font-extrabold transition cursor-pointer ${
+                  activePanel === "users"
+                    ? "bg-primary-green text-white"
+                    : "bg-white border border-border-warm text-dark-green hover:bg-off-white"
+                }`}
+              >
+                👥 نشاط المستخدمين ({usersActivity.length})
+              </button>
               <button
                 type="button"
                 role="tab"
@@ -334,7 +372,7 @@ export default function AdminPage() {
                     : "bg-white border border-border-warm text-dark-green hover:bg-off-white"
                 }`}
               >
-                Feedback &amp; Contact Messages ({feedbackItems.length})
+                💬 الآراء والمديح والتواصل ({feedbackItems.length})
               </button>
               <button
                 type="button"
@@ -347,7 +385,7 @@ export default function AdminPage() {
                     : "bg-white border border-border-warm text-dark-green hover:bg-off-white"
                 }`}
               >
-                Error Reports &amp; Technical Incidents ({errorReports.length + appErrors.length})
+                🚨 الشكاوى والأخطاء ({errorReports.length + appErrors.length})
               </button>
               <button
                 type="button"
@@ -360,16 +398,118 @@ export default function AdminPage() {
                     : "bg-white border border-border-warm text-dark-green hover:bg-off-white"
                 }`}
               >
-                Notifications &amp; Push Health ({notifStats?.engineHealth.totalDeliveries ?? 0})
+                🔔 صحة الإشعارات والـ Push ({notifStats?.engineHealth.activeSubscriptions ?? 0} جهاز)
               </button>
               <button
                 type="button"
                 onClick={() => loadAdminData()}
                 className="ms-auto rounded-xl border border-border-warm bg-white px-3 py-2 text-xs font-bold text-dark-green hover:bg-off-white cursor-pointer"
               >
-                Refresh All
+                تحديث الكل
               </button>
             </div>
+
+            {/* SECTION 0 — PRIVACY-SAFE USER ENGAGEMENT & ACTIVITY OVERVIEW */}
+            {activePanel === "users" && (
+              <section
+                aria-label="Privacy-Safe User Activity Overview"
+                className="rounded-3xl bg-white border border-border-warm p-6 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-extrabold text-dark-green">
+                      نشاط المستخدمين وتفاعلهم على الموقع (مع احترام كامل للخصوصية)
+                    </h2>
+                    <p className="text-xs text-dark-green/75">
+                      يعرض الاسم، آخر ظهور، الوقت التقديري للتفاعل، عدد الأيام النشطة، والأقسام المستخدمة فقط — بدون أي دخول لبياناتهم الصحية أو محادثاتهم الخاصة.
+                    </p>
+                  </div>
+                </div>
+
+                {usersActivity.length === 0 ? (
+                  <p className="rounded-xl border border-border-warm bg-off-white p-4 text-xs text-dark-green/75">
+                    لا توجد بيانات مستخدمين بعد.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-start border-collapse">
+                      <thead>
+                        <tr className="border-b border-border-warm text-dark-green/75">
+                          <th className="py-2.5 pe-3 text-start font-extrabold">المستخدم</th>
+                          <th className="py-2.5 px-3 text-start font-extrabold">آخر نشاط</th>
+                          <th className="py-2.5 px-3 text-start font-extrabold">وقت التفاعل التقديري</th>
+                          <th className="py-2.5 px-3 text-start font-extrabold">الأيام النشطة (30ي)</th>
+                          <th className="py-2.5 px-3 text-start font-extrabold">ماذا يستخدم؟</th>
+                          <th className="py-2.5 ps-3 text-start font-extrabold">الإشعارات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border-warm/70">
+                        {usersActivity.map((u) => {
+                          const hrs = Math.floor(u.estimatedMinutes / 60);
+                          const mins = u.estimatedMinutes % 60;
+                          const timeStr =
+                            u.estimatedMinutes === 0
+                              ? "جديد (0 د)"
+                              : hrs > 0
+                              ? `${hrs} س ${mins} د`
+                              : `${mins} دقيقة`;
+                          return (
+                            <tr key={u.id} className="hover:bg-off-white/60">
+                              <td className="py-3 pe-3">
+                                <p className="font-extrabold text-dark-green">{u.name}</p>
+                                <span className="inline-block rounded-full bg-off-white border border-border-warm px-2 py-0.5 text-[10px] font-bold text-dark-green/75">
+                                  {u.role}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 text-dark-green/80 tabular-nums">
+                                {u.lastActiveAt
+                                  ? new Date(u.lastActiveAt).toLocaleString()
+                                  : "—"}
+                              </td>
+                              <td className="py-3 px-3 font-extrabold text-primary-green tabular-nums">
+                                {timeStr}
+                              </td>
+                              <td className="py-3 px-3 font-bold text-dark-green tabular-nums">
+                                {u.activeDays30d} / 30 يوم
+                              </td>
+                              <td className="py-3 px-3">
+                                <div className="flex flex-wrap gap-1">
+                                  <span className="rounded-md bg-off-white border border-border-warm px-1.5 py-0.5 text-[10px] font-bold tabular-nums">
+                                    محادثات: {u.conversationsCount} ({u.messagesCount} رسالة)
+                                  </span>
+                                  <span className="rounded-md bg-off-white border border-border-warm px-1.5 py-0.5 text-[10px] font-bold tabular-nums">
+                                    وجبات: {u.mealsCount}
+                                  </span>
+                                  <span className="rounded-md bg-off-white border border-border-warm px-1.5 py-0.5 text-[10px] font-bold tabular-nums">
+                                    تمارين: {u.activitiesCount}
+                                  </span>
+                                  {u.reportsCount > 0 && (
+                                    <span className="rounded-md bg-orange-50 border border-accent-orange/30 px-1.5 py-0.5 text-[10px] font-bold text-accent-orange-hover tabular-nums">
+                                      بلاغات/آراء: {u.reportsCount}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 ps-3">
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    u.pushEnabled
+                                      ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                                      : "bg-zinc-100 text-zinc-700"
+                                  }`}
+                                >
+                                  {u.pushEnabled ? "Push مفعّل ✓" : "غير مفعّل"}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            )}
 
             {/* SECTION A — FEEDBACK & CONTACT MESSAGES */}
             {activePanel === "feedback" && (
@@ -377,6 +517,34 @@ export default function AdminPage() {
                 aria-label="Feedback and Contact Messages"
                 className="rounded-3xl bg-white border border-border-warm p-6 space-y-4"
               >
+                {/* Quick Sentiment Summary (Praise vs Improvements vs Inquiries) */}
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 text-center">
+                    <p className="text-[11px] font-bold text-emerald-900">💚 مديح وتجربة إيجابية</p>
+                    <p className="mt-0.5 text-xl font-extrabold text-primary-green tabular-nums">
+                      {feedbackItems.filter((f) => f.category === "positive_experience").length}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-border-warm bg-off-white p-3 text-center">
+                    <p className="text-[11px] font-bold text-dark-green/80">💡 اقتراحات وتحسينات</p>
+                    <p className="mt-0.5 text-xl font-extrabold text-dark-green tabular-nums">
+                      {
+                        feedbackItems.filter(
+                          (f) =>
+                            f.category === "feature_suggestion" ||
+                            f.category === "improvement" ||
+                            f.category === "something_missing"
+                        ).length
+                      }
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-orange-200 bg-orange-50/70 p-3 text-center">
+                    <p className="text-[11px] font-bold text-accent-orange-hover">🚨 بلاغات مشاكل مفتوحة</p>
+                    <p className="mt-0.5 text-xl font-extrabold text-accent-orange-hover tabular-nums">
+                      {errorReports.filter((r) => r.status === "open" || r.status === "investigating").length}
+                    </p>
+                  </div>
+                </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base font-extrabold text-dark-green">
@@ -835,6 +1003,65 @@ export default function AdminPage() {
                       VAPID Push: {notifStats?.engineHealth.vapidConfigured ? "Configured" : "In-App Only (Keys Not Set)"}
                     </span>
                   </div>
+
+                  {/* Direct Live Push Test & Manual Smart Dispatch Controls */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={pushActionBusy}
+                      onClick={async () => {
+                        setPushActionBusy(true);
+                        setPushActionMsg(null);
+                        try {
+                          const r = await fetch("/api/notifications/push", { method: "PUT" });
+                          const d = await r.json().catch(() => ({}));
+                          if (r.ok && d.ok) {
+                            setPushActionMsg(`✅ تم إرسال إشعار تجريبي إلى ${d.sentCount} جهاز بنجاح (HTTP ${d.httpStatus || 201})!`);
+                          } else {
+                            setPushActionMsg(`⚠️ لم يُرسل Push: ${d.error || "تأكد من تفعيل إشعارات الجهاز من /profile أولاً"} (الأجهزة النشطة: ${d.activeSubscriptions ?? 0})`);
+                          }
+                          loadAdminData();
+                        } catch {
+                          setPushActionMsg("تعذر الاتصال بالخادم.");
+                        } finally {
+                          setPushActionBusy(false);
+                        }
+                      }}
+                      className="rounded-xl bg-primary-green px-3.5 py-2 text-xs font-bold text-white hover:bg-dark-green transition cursor-pointer disabled:opacity-60"
+                    >
+                      📱 إرسال إشعار تجريبي لهاتفي الآن
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pushActionBusy}
+                      onClick={async () => {
+                        setPushActionBusy(true);
+                        setPushActionMsg(null);
+                        try {
+                          const r = await fetch("/api/notifications/dispatch", { method: "POST" });
+                          const d = await r.json().catch(() => ({}));
+                          if (r.ok) {
+                            setPushActionMsg(`✅ تم تشغيل فحص الإشعارات: فُحص ${d.evaluatedUsers} مستخدم، أُنشئ ${d.notificationsCreated} إشعار، وأُرسل ${d.pushDelivered} Push!`);
+                          } else {
+                            setPushActionMsg(`⚠️ تعذر التشغيل: ${d.error || r.status}`);
+                          }
+                          loadAdminData();
+                        } catch {
+                          setPushActionMsg("تعذر الاتصال بالخادم.");
+                        } finally {
+                          setPushActionBusy(false);
+                        }
+                      }}
+                      className="rounded-xl border border-primary-green/40 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-dark-green hover:bg-emerald-100 transition cursor-pointer disabled:opacity-60"
+                    >
+                      🔔 تشغيل فحص وإرسال الإشعارات الذكية الآن
+                    </button>
+                  </div>
+                  {pushActionMsg && (
+                    <p role="status" className="rounded-xl border border-border-warm bg-off-white px-3.5 py-2 text-xs font-bold text-dark-green">
+                      {pushActionMsg}
+                    </p>
+                  )}
 
                   <div className="grid gap-3 sm:grid-cols-4">
                     <div className="rounded-2xl border border-border-warm bg-off-white p-4">

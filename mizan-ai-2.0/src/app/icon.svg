@@ -1,6 +1,18 @@
-<svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect width="48" height="48" rx="14" fill="#0F3D26" />
-  <path d="M12 34V16.5C12 15.1 13.6 14.3 14.7 15.2L24 23L33.3 15.2C34.4 14.3 36 15.1 36 16.5V34" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
-  <path d="M18.5 29.5C20.2 31.2 22 32 24 32C26 32 27.8 31.2 29.5 29.5" stroke="#22C55E" stroke-width="2.8" stroke-linecap="round" />
-  <circle cx="24" cy="14" r="3" fill="#F97316" />
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="mizanGrad" x1="8" y1="12" x2="56" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E77B56"/>
+      <stop offset="50%" stop-color="#1E5A3E"/>
+      <stop offset="100%" stop-color="#E77B56"/>
+    </linearGradient>
+    <linearGradient id="bowlGrad" x1="12" y1="38" x2="52" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1A4D35"/>
+      <stop offset="60%" stop-color="#B06848"/>
+      <stop offset="100%" stop-color="#E77B56"/>
+    </linearGradient>
+  </defs>
+  <path d="M18 28C14.5 28 12 25.2 12 22C12 18.8 14.5 16 18 16C23 16 26.5 20.5 32 25.5C37.5 20.5 41 16 46 16C49.5 16 52 18.8 52 22C52 25.2 49.5 28 46 28C41 28 37.5 24 32 19.5C26.5 24 23 28 18 28Z" stroke="url(#mizanGrad)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 14L33.8 19.8L39.5 21.5L33.8 23.2L32 29L30.2 23.2L24.5 21.5L30.2 19.8L32 14Z" fill="#F08A65"/>
+  <path d="M13 36C14 45 21 50 32 50C43 50 50 45 51 36C45 40 39 41.5 32 41.5C25 41.5 19 40 13 36Z" fill="url(#bowlGrad)"/>
+  <rect x="26" y="49" width="12" height="3.2" rx="1.6" fill="url(#bowlGrad)"/>
 </svg>

@@ -12,11 +12,17 @@ export function SplashScreen() {
       setVisible(false);
       return;
     }
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const fadeDelay = reduced ? 600 : 2900;
+    const hideDelay = reduced ? 850 : 3350;
+
     const fadeTimer = setTimeout(() => {
       setFading(true);
       sessionStorage.setItem("mizan_splash_seen", "1");
-    }, 900);
-    const hideTimer = setTimeout(() => setVisible(false), 1250);
+    }, fadeDelay);
+    const hideTimer = setTimeout(() => setVisible(false), hideDelay);
     return () => {
       clearTimeout(fadeTimer);
       clearTimeout(hideTimer);
@@ -28,22 +34,25 @@ export function SplashScreen() {
   return (
     <div
       aria-hidden="true"
-      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-white transition-opacity duration-300 ${
+      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-gradient-to-br from-white via-[#F4FAF6] to-[#FFF7F0] transition-opacity duration-500 ${
         fading ? "opacity-0 pointer-events-none" : "opacity-100"
       }`}
     >
-      <div className="flex flex-col items-center gap-4">
-        <MizanLogo size={64} className="shadow-lg rounded-2xl animate-pulse" />
-        <div className="text-center">
-          <p className="text-2xl font-extrabold tracking-tight text-dark-green">
-            ميزانك <span className="text-accent-orange">AI</span>
+      <div className="flex flex-col items-center gap-5 px-6">
+        <div className="relative">
+          <div className="absolute -inset-3 rounded-full bg-primary-green/10 blur-xl" />
+          <MizanLogo size={82} className="relative drop-shadow-md" />
+        </div>
+        <div className="text-center space-y-1.5">
+          <p dir="ltr" className="text-3xl font-extrabold tracking-tight text-dark-green">
+            Mizanak <span className="text-accent-orange">AI</span>
           </p>
-          <p className="mt-1 text-xs font-medium text-dark-green/75">
-            Mizanak — AI Nutrition Coach
+          <p dir="rtl" className="text-sm font-bold text-primary-green">
+            ميزانك — مرشدك الغذائي بالذكاء الاصطناعي
           </p>
         </div>
-        <div className="mt-1 h-1.5 w-36 overflow-hidden rounded-full bg-off-white border border-border-warm">
-          <div className="h-full w-full animate-pulse rounded-full bg-accent-orange" />
+        <div className="mt-1 h-1.5 w-44 overflow-hidden rounded-full bg-white border border-border-warm shadow-inner">
+          <div className="h-full w-full origin-left rounded-full bg-gradient-to-r from-primary-green via-emerald-500 to-accent-orange mizan-splash-bar" />
         </div>
       </div>
     </div>
